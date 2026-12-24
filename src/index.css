@@ -1,0 +1,455 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light;
+  --bg: #ffffff;
+  --card: #f4f4f6;
+  --card-2: #ededf0;
+  --elevated: #ffffff;
+  --ink: #1b1a1d;
+  --muted: #6d6b72;
+  --faded: #a3a1aa;
+  --border: rgba(27, 26, 29, 0.09);
+  --accent: #d97757;
+  --accent-soft: #fff4ef;
+  --ok: #1b8a4b;
+  --ok-bg: #f0f8f3;
+  --warn: #b4441c;
+  --warn-bg: #fff6f1;
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
+  background: #ffffff;
+  color: #1b1a1d;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+body {
+  margin: 0;
+  overflow-x: hidden;
+}
+
+/* Primary tactile editorial CTA (matches nolimitai.app/ultra/ solid #1B1A1D buttons) */
+.nls-grad-bg {
+  background: #1b1a1d;
+  color: #ffffff;
+  box-shadow: 0 10px 24px -10px rgba(27, 26, 29, 0.42);
+}
+
+.nls-grad-text {
+  color: #1b1a1d;
+}
+
+.nls-ring-gradient {
+  background: linear-gradient(135deg, #d97757, #f0a27f);
+}
+
+.nls-ring-green {
+  background: linear-gradient(135deg, #1b8a4b, #34b36a);
+}
+
+.nls-ring-red {
+  background: linear-gradient(135deg, #d97757, #b4441c);
+}
+
+.nls-ring-amber {
+  background: linear-gradient(135deg, #d97757, #e59b5c);
+}
+
+@keyframes pulseDot {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(217, 119, 87, 0.45);
+  }
+  50% {
+    box-shadow: 0 0 0 7px rgba(217, 119, 87, 0);
+  }
+}
+
+.nls-pulse {
+  animation: pulseDot 1.9s ease-in-out infinite;
+}
+
+@keyframes slideUp {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.nls-slide-up {
+  animation: slideUp 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.nls-fade-in {
+  animation: fadeIn 0.16s ease-out both;
+}
+
+.no-scrollbar::-webkit-scrollbar { display: none; }
+.no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+.tap {
+  transition: transform 0.12s ease, opacity 0.12s ease;
+}
+.tap:active {
+  transform: scale(0.97);
+  opacity: 0.9;
+}
+
+.mono-label {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.ultra-card {
+  background: #f4f4f6;
+  border-radius: 26px;
+  border: 1px solid rgba(27, 26, 29, 0.05);
+}
+
+.ultra-elevated {
+  background: #ffffff;
+  border-radius: 30px;
+  box-shadow: inset 0 1px 0 #ffffff, 0 0 0 0.5px rgba(40, 24, 14, 0.14), 0 28px 64px -22px rgba(40, 24, 14, 0.16);
+}
+
+/* ============================================================================
+   AMOLED Dark Mode Support (when user toggles Dark Mode)
+   ============================================================================ */
+.nls-dark-shell {
+  background: #000000;
+  color: #f5f5f7;
+}
+.nls-dark-shell .ultra-card {
+  background: #0b0b0d;
+  border-color: #1f1f26;
+}
+.nls-dark-shell .ultra-elevated {
+  background: #0f0f13;
+  box-shadow: 0 0 0 1px #1f1f26, 0 20px 50px rgba(0, 0, 0, 0.7);
+}
+.nls-dark-shell .bg-white,
+.nls-dark-shell .bg-\[\#FFFFFF\] {
+  background-color: #14141a;
+}
+.nls-dark-shell .bg-\[\#F4F4F6\],
+.nls-dark-shell .bg-\[\#EDEDF0\] {
+  background-color: #181820;
+}
+.nls-dark-shell .bg-\[\#F0F8F3\] {
+  background-color: #0b2419;
+}
+.nls-dark-shell .bg-\[\#FFF6F1\] {
+  background-color: #29160d;
+}
+.nls-dark-shell .text-\[\#1B1A1D\] {
+  color: #f5f5f7;
+}
+.nls-dark-shell .text-\[\#6D6B72\],
+.nls-dark-shell .text-\[\#A3A1AA\] {
+  color: #9898a3;
+}
+.nls-dark-shell .text-\[\#1B8A4B\] {
+  color: #34d399;
+}
+.nls-dark-shell .text-\[\#B4441C\] {
+  color: #fb923c;
+}
+.nls-dark-shell .bg-\[\#1B1A1D\],
+.nls-dark-shell .nls-grad-bg {
+  background: #f5f5f7;
+  color: #111114;
+}
+.nls-dark-shell .bg-\[\#1B1A1D\] span,
+.nls-dark-shell .nls-grad-bg span {
+  color: #111114;
+}
+.nls-dark-shell .bg-\[\#1B1A1D\] svg {
+  color: #111114;
+}
+
+/* ============================================================================
+   Seamless Editorial Light Theme Mapping across all secondary screens/modals
+   (keeps full-screen camera viewfinder pure black for optical clarity!)
+   ============================================================================ */
+@layer utilities {
+  /* Backgrounds */
+  .nls-light-shell .bg-\[\#000000\],
+  .nls-light-shell .bg-black:not(.camera-keep-dark),
+  .nls-light-shell .bg-\[\#050507\],
+  .nls-light-shell .bg-\[\#07070A\] {
+    background-color: #ffffff;
+  }
+  .nls-light-shell .bg-\[\#0B0B0D\],
+  .nls-light-shell .bg-\[\#0D0D12\],
+  .nls-light-shell .bg-\[\#0E0E13\] {
+    background-color: #f4f4f6;
+    box-shadow: 0 0 0 0.5px rgba(27, 26, 29, 0.08);
+  }
+  .nls-light-shell .bg-\[\#101015\],
+  .nls-light-shell .bg-\[\#121216\],
+  .nls-light-shell .bg-\[\#121218\],
+  .nls-light-shell .bg-\[\#14141C\],
+  .nls-light-shell .bg-\[\#14141F\],
+  .nls-light-shell .bg-\[\#15151C\],
+  .nls-light-shell .bg-\[\#15151E\],
+  .nls-light-shell .bg-\[\#16161E\],
+  .nls-light-shell .bg-\[\#16161F\],
+  .nls-light-shell .bg-\[\#171722\],
+  .nls-light-shell .bg-\[\#181820\],
+  .nls-light-shell .bg-\[\#191924\],
+  .nls-light-shell .bg-\[\#191926\],
+  .nls-light-shell .bg-\[\#1A1A22\],
+  .nls-light-shell .bg-\[\#1A1A23\],
+  .nls-light-shell .bg-\[\#1B1B23\],
+  .nls-light-shell .bg-\[\#1B1B24\],
+  .nls-light-shell .bg-\[\#1D1D27\],
+  .nls-light-shell .bg-\[\#1D1D28\],
+  .nls-light-shell .bg-\[\#1E1E28\] {
+    background-color: #ededf0;
+  }
+
+  /* Tinted semantic cards */
+  .nls-light-shell .bg-\[\#081F17\],
+  .nls-light-shell .bg-\[\#08241A\],
+  .nls-light-shell .bg-\[\#082B1E\],
+  .nls-light-shell .bg-\[\#083020\],
+  .nls-light-shell .bg-\[\#0D1E19\],
+  .nls-light-shell .bg-\[\#0D221B\],
+  .nls-light-shell .bg-\[\#0E1E19\],
+  .nls-light-shell .bg-\[\#071D15\] {
+    background-color: #f0f8f3;
+  }
+  .nls-light-shell .bg-\[\#1A090D\],
+  .nls-light-shell .bg-\[\#1A1014\],
+  .nls-light-shell .bg-\[\#260D14\],
+  .nls-light-shell .bg-\[\#2C0F16\],
+  .nls-light-shell .bg-\[\#331018\],
+  .nls-light-shell .bg-\[\#3B0D18\],
+  .nls-light-shell .bg-\[\#3B101A\] {
+    background-color: #fff3f0;
+  }
+  .nls-light-shell .bg-\[\#1A1508\],
+  .nls-light-shell .bg-\[\#1B1206\],
+  .nls-light-shell .bg-\[\#261B08\],
+  .nls-light-shell .bg-\[\#2E2009\] {
+    background-color: #fff6f1;
+  }
+  .nls-light-shell .bg-\[\#112A3D\],
+  .nls-light-shell .bg-\[\#121B28\],
+  .nls-light-shell .bg-\[\#121622\],
+  .nls-light-shell .bg-\[\#12202E\],
+  .nls-light-shell .bg-\[\#122638\],
+  .nls-light-shell .bg-\[\#132234\],
+  .nls-light-shell .bg-\[\#182236\] {
+    background-color: #eef4fb;
+  }
+  .nls-light-shell .bg-\[\#1C1230\],
+  .nls-light-shell .bg-\[\#1D1533\],
+  .nls-light-shell .bg-\[\#1E142D\],
+  .nls-light-shell .bg-\[\#201A33\],
+  .nls-light-shell .bg-\[\#211B33\],
+  .nls-light-shell .bg-\[\#241236\],
+  .nls-light-shell .bg-\[\#251A3B\],
+  .nls-light-shell .bg-\[\#2A1322\],
+  .nls-light-shell .bg-\[\#2A1633\],
+  .nls-light-shell .bg-\[\#14111B\],
+  .nls-light-shell .bg-\[\#1A1228\],
+  .nls-light-shell .bg-\[\#0E1418\] {
+    background-color: #fff4ef;
+  }
+  .nls-light-shell .bg-\[\#0D1A08\],
+  .nls-light-shell .bg-\[\#101C0A\],
+  .nls-light-shell .bg-\[\#10260A\],
+  .nls-light-shell .bg-\[\#162610\] {
+    background-color: #f0f9eb;
+  }
+
+  /* Sent chat bubble (crisp warm charcoal like Apple Messages / editorial dark bubble) */
+  .nls-light-shell .bg-\[\#2B1F4A\] {
+    background-color: #1b1a1d;
+    border-color: #1b1a1d;
+  }
+
+  /* Borders */
+  .nls-light-shell .border-\[\#14141A\],
+  .nls-light-shell .border-\[\#18181F\],
+  .nls-light-shell .border-\[\#1D1D27\],
+  .nls-light-shell .border-\[\#1F1F26\],
+  .nls-light-shell .border-\[\#242430\],
+  .nls-light-shell .border-\[\#262632\],
+  .nls-light-shell .border-\[\#262634\],
+  .nls-light-shell .border-\[\#282834\],
+  .nls-light-shell .border-\[\#282836\],
+  .nls-light-shell .border-\[\#2A2A35\],
+  .nls-light-shell .border-\[\#2A2A36\],
+  .nls-light-shell .border-\[\#2A2A38\],
+  .nls-light-shell .border-\[\#2A2A3B\],
+  .nls-light-shell .border-\[\#2B2B38\],
+  .nls-light-shell .border-\[\#2B2B3A\],
+  .nls-light-shell .border-\[\#2B2B3B\],
+  .nls-light-shell .border-\[\#2C2C3B\],
+  .nls-light-shell .border-\[\#2C2C3C\],
+  .nls-light-shell .border-\[\#2E2E3E\] {
+    border-color: rgba(27, 26, 29, 0.1);
+  }
+  .nls-light-shell .border-\[\#442029\],
+  .nls-light-shell .border-\[\#5B1D2C\] {
+    border-color: #f0b9a0;
+  }
+
+  /* Text colors */
+  .nls-light-shell .text-\[\#F5F5F7\],
+  .nls-light-shell .text-\[\#E4E4E9\],
+  .nls-light-shell .text-\[\#D4D4D8\],
+  .nls-light-shell .text-\[\#DDD6FE\],
+  .nls-light-shell .text-\[\#E9D5FF\] {
+    color: #1b1a1d;
+  }
+  .nls-light-shell .text-\[\#C4C4CE\],
+  .nls-light-shell .text-\[\#B4B4BE\],
+  .nls-light-shell .text-\[\#A1A1AA\],
+  .nls-light-shell .text-\[\#8E8E98\],
+  .nls-light-shell .text-\[\#71717E\],
+  .nls-light-shell .text-\[\#6F6F7D\],
+  .nls-light-shell .text-\[\#666672\] {
+    color: #6d6b72;
+  }
+  .nls-light-shell .text-\[\#34D399\],
+  .nls-light-shell .text-\[\#6EE7B7\] {
+    color: #1b8a4b;
+  }
+  .nls-light-shell .text-\[\#FB7185\],
+  .nls-light-shell .text-\[\#FDA4AF\],
+  .nls-light-shell .text-\[\#FBBF24\] {
+    color: #b4441c;
+  }
+  .nls-light-shell .text-\[\#38BDF8\],
+  .nls-light-shell .text-\[\#BAE6FD\],
+  .nls-light-shell .text-\[\#A78BFA\],
+  .nls-light-shell .text-\[\#C084FC\],
+  .nls-light-shell .text-\[\#C4B5FD\],
+  .nls-light-shell .text-\[\#F472B6\] {
+    color: #c25e3e;
+  }
+  .nls-light-shell .text-\[\#58CC02\],
+  .nls-light-shell .text-\[\#7CE02E\] {
+    color: #2f7d0a;
+  }
+  .nls-light-shell .placeholder\:text-\[\#555562\]::placeholder,
+  .nls-light-shell .placeholder\:text-\[\#666672\]::placeholder {
+    color: #a3a1aa;
+  }
+
+  /* Ensure modal backdrops stay softly dimmed instead of pure white */
+  .nls-light-shell .bg-black\/85,
+  .nls-light-shell .bg-black\/90,
+  .nls-light-shell .bg-black\/92,
+  .nls-light-shell .bg-black\/95 {
+    background-color: rgba(27, 26, 29, 0.42);
+  }
+  .nls-light-shell .bg-black\/30,
+  .nls-light-shell .bg-black\/35,
+  .nls-light-shell .bg-black\/40 {
+    background-color: rgba(27, 26, 29, 0.06);
+  }
+  .nls-light-shell .bg-black\/25 {
+    background-color: rgba(255, 255, 255, 0.16);
+  }
+
+  /* Keep white text crisp inside solid charcoal CTA buttons, pills & sent bubbles */
+  .nls-light-shell .nls-grad-bg,
+  .nls-light-shell .nls-grad-bg .text-\[\#F5F5F7\],
+  .nls-light-shell .nls-grad-bg span,
+  .nls-light-shell .bg-\[\#1B1A1D\],
+  .nls-light-shell .bg-\[\#211B33\],
+  .nls-light-shell .bg-\[\#2B1F4A\],
+  .nls-light-shell .bg-\[\#2B1F4A\] .text-\[\#C4B5FD\],
+  .nls-light-shell .bg-\[\#2B1F4A\] .text-\[\#F5F5F7\],
+  .nls-light-shell .bg-\[\#2B1F4A\] span {
+    background-color: #1b1a1d;
+    color: #ffffff;
+  }
+
+  /* Keep camera viewfinder full dark & crisp */
+  .camera-keep-dark {
+    background-color: #000000 !important;
+    color: #f5f5f7 !important;
+  }
+  .camera-keep-dark * {
+    --tw-text-opacity: 1;
+  }
+  .nls-light-shell .camera-keep-dark .bg-black,
+  .nls-light-shell .camera-keep-dark .bg-black\/85 {
+    background-color: #000000 !important;
+  }
+  .nls-light-shell .camera-keep-dark .bg-\[\#16161E\],
+  .nls-light-shell .camera-keep-dark .bg-\[\#16161F\],
+  .nls-light-shell .camera-keep-dark .bg-\[\#15151E\] {
+    background-color: #16161e !important;
+  }
+  .nls-light-shell .camera-keep-dark .bg-\[\#121216\],
+  .nls-light-shell .camera-keep-dark .bg-\[\#0D0D12\] {
+    background-color: #121216 !important;
+  }
+  .nls-light-shell .camera-keep-dark .bg-\[\#1B1206\] {
+    background-color: #1b1206 !important;
+  }
+  .nls-light-shell .camera-keep-dark .text-\[\#FBBF24\] {
+    color: #fbbf24 !important;
+  }
+  .nls-light-shell .camera-keep-dark .text-\[\#8E8E98\],
+  .nls-light-shell .camera-keep-dark .text-\[\#A1A1AA\] {
+    color: #a1a1aa !important;
+  }
+  .nls-light-shell .camera-keep-dark .border-\[\#1F1F26\],
+  .nls-light-shell .camera-keep-dark .border-\[\#242430\],
+  .nls-light-shell .camera-keep-dark .border-\[\#262632\] {
+    border-color: #242430 !important;
+  }
+  .nls-light-shell .camera-keep-dark .text-\[\#34D399\] {
+    color: #34d399 !important;
+  }
+  .nls-light-shell .camera-keep-dark .text-\[\#38BDF8\] {
+    color: #38bdf8 !important;
+  }
+  .nls-light-shell .camera-keep-dark .text-\[\#A78BFA\] {
+    color: #a78bfa !important;
+  }
+  .nls-light-shell .camera-keep-dark .text-\[\#D4D4D8\] {
+    color: #d4d4d8 !important;
+  }
+}
+
+/* Printable A4 White CV Styles */
+@media print {
+  body * { visibility: hidden !important; }
+  #cv-printable-sheet,
+  #cv-printable-sheet * { visibility: visible !important; }
+  #cv-printable-sheet {
+    position: fixed !important;
+    inset: 0 !important;
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 18mm 16mm !important;
+    background: #ffffff !important;
+    color: #111827 !important;
+    box-shadow: none !important;
+    border-radius: 0 !important;
+  }
+}
+
+.safe-bottom { padding-bottom: max(12px, env(safe-area-inset-bottom)); }
+.safe-top { padding-top: max(8px, env(safe-area-inset-top)); }

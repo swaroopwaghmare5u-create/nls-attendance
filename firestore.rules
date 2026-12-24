@@ -1,0 +1,939 @@
+rules_version = '2';
+
+// =============================================================================
+// NLS Student & Trainer Companion App — Cloud Firestore Security Rules
+// =============================================================================
+//
+// IMPORTANT — AUTHENTICATION & DEPLOYMENT ASSUMPTIONS
+// --------------------------------------------------
+// 1. Firebase Auth is REQUIRED for all access. There is NO wildcard
+//    `allow read, write: if true;` rule anywhere in this file.
+// 2. Each Firebase Auth user's `request.auth.uid` MUST match their document ID
+//    in `users/{userId}`.
+// 3. Recommended Auth provider:
+//      - Firebase Auth (Email/Password, Phone OTP, or server-issued Custom Token)
+//      - Avoid storing plaintext `pin` values in Firestore in production; rely on
+//        Firebase Auth credentials (or store only a strong server-side hash).
+// 4. How `isAdmin()` works (trusted sources only — zero self-escalation):
+//      - Primary (recommended): Firebase Auth custom claim `admin: true` or
+//        `role: 'admin'` set via the Firebase Admin SDK / Cloud Functions.
+//      - Fallback: An existing `users/{request.auth.uid}` document with
+//        `role == 'admin'` provisioned out-of-band (Firebase Console / Admin SDK).
+//      - Clients can NEVER create or update their own `role` to `'admin'`.
+// 5. Recommended `settings` document split:
+//      - `settings/public` — non-sensitive branding & form link only:
+//          { instituteName, trainingCentreLabel, googleFormUrl }
+//          (Readable by all authenticated users; `googleSheetJsonUrl` blocked.)
+//      - `settings/sync` — admin-only sync metadata:
+//          { googleSheetJsonUrl, lastSyncAt, lastSyncStatus, ... }
+//          (Readable & writable by admins only.)
+//      - NEVER store `geminiApiKey` or any secret API key in ANY Firestore
+//        document. These rules explicitly reject `geminiApiKey` on `settings`.
+//        Proxy Gemini requests through a backend (Cloud Function / Worker).
+// 6. Media & Files:
+//      - Upload photos, PDFs, voice notes, and attachments to Firebase Storage
+//        and store only `https://` download URLs in Firestore (not base64 blobs).
+// 7. Mixed Content / PII Note:
+//      - `users/{userId}` contains PII (`phone`, `area`) and `pin`, so reads are
+//        strictly limited to `isOwner(userId) || isAdmin()`. To display trainer
+//        names/avatars to students inside chat without exposing PII, create a
+//        separate `users_public/{userId}` collection with only non-sensitive
+//        display fields (`id`, `name`, `role`, `avatar`, `batchId`).
+// 8. Query Alignment (so client `onSnapshot`/`getDocs` queries succeed):
+//      - `batches`: admins query all; students `get` their own `batches/{batchId}`
+//        or query `where('id', '==', currentUser.batchId)`.
+//      - `assignments` / `notices`: students must query
+//        `where('batchIds', 'array-contains', currentUser.batchId)`.
+//      - `timetable`: students must query `where('batchId', '==', currentUser.batchId)`.
+//      - `submissions` / `attendance` / `skills` / `dailyFeedback` /
+//        `syllabusProgress` / `duolingoLogs`: students must query
+//        `where('studentId', '==', request.auth.uid)`.
+//      - `messages`: students must query `where('senderId', '==', uid)`,
+//        `where('receiverId', '==', uid)`, or
+//        `where('receiverId', '==', 'batch').where('batchId', '==', currentUser.batchId)`.
+// 9. Deployment steps:
+//      a) Enable Firebase Auth in Firebase Console (Email/Password or Phone).
+//      b) Create your first trainer/admin account in Auth, then either set
+//         custom claim `{ admin: true }` via Admin SDK OR create
+//         `users/{adminUid}` with `role: 'admin'` via Firebase Console / Admin SDK.
+//      c) Replace the unauthenticated REST PATCH helper in `src/lib/firebase.ts`
+//         with the Firebase JS SDK (`firebase/auth` + `firebase/firestore`) so
+//         all requests carry a valid Auth ID token.
+//      d) Deploy with: `firebase deploy --only firestore:rules`
+//      e) Test thoroughly with the Firebase Emulator Suite before broad launch.
+//
+// =============================================================================
+// Assumed Data Model (matching src/types.ts + requested fields)
+// =============================================================================
+//
+// Collection: batches/{batchId}
+//   - id: string (required, immutable, == batchId, 1..128 chars)
+//   - name: string (required, 1..120 chars)
+//   - stream: 'ITES' | 'Logistics' | 'Other' (required)
+//   - trainerId: string (required, 1..128 chars)
+//   - active: bool (required)
+//   - createdAt: date string or timestamp (required, immutable)
+//
+// Collection: users/{userId}
+//   - id: string (required, immutable, == userId, 1..128 chars)
+//   - role: 'admin' | 'student' (required, immutable for non-admins)
+//   - name: string (required, 1..120 chars)
+//   - rollNo: string (required, immutable for non-admins, 1..40 chars)
+//   - phone: string (required, 7..20 chars) [PII]
+//   - pin: string (optional, 4..128 chars) [Sensitive — prefer Auth over PIN]
+//   - batchId: string (required, immutable for non-admins, 1..128 chars)
+//   - area: string (optional, 0..150 chars) [PII]
+//   - startDate: date string or timestamp (required, immutable for non-admins)
+//   - avatar: http(s) URL string (optional, 0..2048 chars)
+//
+// Collection: assignments/{assignmentId}
+//   - id: string (required, immutable, == assignmentId, 1..128 chars)
+//   - batchIds: list<string> (required, 1..50 items)
+//   - title: string (required, 1..200 chars)
+//   - description: string (required, 0..5000 chars)
+//   - type: 'link' | 'pdf' | 'image' | 'text' (required)
+//   - fileUrl: http(s) URL string (optional, 0..2048 chars)
+//   - dueDate: date string or timestamp (required)
+//   - createdBy: string (required, immutable, 1..128 chars)
+//   - createdAt: date string or timestamp (required, immutable)
+//
+// Collection: submissions/{submissionId}
+//   - id: string (required, immutable, == submissionId, 1..128 chars)
+//   - assignmentId: string (required, immutable, 1..128 chars)
+//   - studentId: string (required, immutable, 1..128 chars)
+//   - textAnswer: string (optional, 0..10000 chars)
+//   - mediaUrl: http(s) URL string (optional, 0..2048 chars)
+//   - mediaName: string (optional, 0..255 chars)
+//   - mediaType: 'image' | 'pdf' (optional)
+//   - gpsMeta: map { lat, lng, stationName, address, capturedAt, isLiveGps } (optional)
+//   - status: 'pending' | 'checked' | 'retry' (required)
+//   - scoreBoost: number (optional, 0..100, admin-controlled)
+//   - skillId: string (optional, 0..128 chars, admin-controlled)
+//   - trainerNote: string (optional, 0..2000 chars, admin-controlled)
+//   - trainerVoiceUrl: http(s) URL string (optional, 0..2048 chars, admin-controlled)
+//   - submittedAt: date string or timestamp (required, immutable)
+//
+// Collection: attendance/{attendanceId}
+//   - id: string (required, immutable, == attendanceId, 1..128 chars)
+//   - studentId: string (required, immutable, 1..128 chars)
+//   - batchId: string (required, immutable, 1..128 chars)
+//   - date: YYYY-MM-DD string (required, immutable)
+//   - status: 'present' | 'absent' | 'late' | 'leave' (required)
+//   - photoUrl: http(s) URL string (optional, 0..2048 chars)
+//   - gpsLocation: string (optional, 0..120 chars)
+//   - stationName: string (optional, 0..200 chars)
+//   - timeIn: string (optional, 0..40 chars)
+//   - checkOutPhotoUrl: http(s) URL string (optional, 0..2048 chars)
+//   - checkOutGps: string (optional, 0..120 chars)
+//   - checkOutStation: string (optional, 0..200 chars)
+//   - timeOut: string (optional, 0..40 chars)
+//   - hoursLogged: number (optional, 0..24)
+//   - reason: string (optional, 0..500 chars)
+//   - source: 'live_camera' | 'ai_register_scan' | 'leave_request' | 'manual' (optional)
+//
+// Collection: skills/{skillId}
+//   - id: string (required, immutable, == skillId, 1..128 chars)
+//   - studentId: string (required, immutable, 1..128 chars)
+//   - skillName: string (required, 1..100 chars)
+//   - day1Pct: number (required, 0..100)
+//   - currentPct: number (required, 0..100)
+//   - updatedAt: date string or timestamp (required)
+//   - history: list<map { date, pct, note }> (required, 0..200 items)
+//
+// Collection: messages/{messageId}
+//   - id: string (required, immutable, == messageId, 1..128 chars)
+//   - threadId: string (required, immutable, 1..200 chars)
+//   - senderId: string (required, immutable, 1..128 chars)
+//   - receiverId: string (required, immutable, 1..128 chars)
+//   - batchId: string (optional, immutable, 0..128 chars)
+//   - text: string (required, 0..4000 chars)
+//   - voiceUrl: http(s) URL string (optional, 0..2048 chars)
+//   - imageUrl: http(s) URL string (optional, 0..2048 chars)
+//   - fileUrl: http(s) URL string (optional, 0..2048 chars)
+//   - fileName: string (optional, 0..255 chars)
+//   - fileSize: number (optional, 0..52428800 bytes / 50 MB)
+//   - fileType: string (optional, 0..120 chars)
+//   - linkUrl: http(s) URL string (optional, 0..2048 chars)
+//   - replyToId: string (optional, 0..128 chars)
+//   - replyText: string (optional, 0..500 chars)
+//   - reactions: map (optional, max 50 keys)
+//   - read: bool (required)
+//   - timestamp: date string or timestamp (required, immutable)
+//
+// Collection: dailyFeedback/{feedbackId}
+//   - id: string (required, immutable, == feedbackId, 1..128 chars)
+//   - studentId: string (required, immutable, 1..128 chars)
+//   - date: YYYY-MM-DD string (required, immutable)
+//   - learned: string (required, 1..2000 chars)
+//   - activities: string (optional, 0..2000 chars)
+//   - difficulties: string (required, 0..2000 chars)
+//   - suggestions: string (required, 0..2000 chars)
+//   - syncedFromGoogleForm: bool (required, immutable for non-admins)
+//   - pendingSync: bool (optional)
+//   - createdAt: date string or timestamp (required, immutable)
+//
+// Collection: notices/{noticeId}
+//   - id: string (required, immutable, == noticeId, 1..128 chars)
+//   - batchIds: list<string> (required, 1..50 items)
+//   - title: string (required, 1..200 chars)
+//   - body: string (required, 1..5000 chars)
+//   - createdBy: string (required, immutable, 1..128 chars)
+//   - createdAt: date string or timestamp (required, immutable)
+//   - pinned: bool (optional)
+//
+// Collection: resources/{resourceId}
+//   - id: string (required, immutable, == resourceId, 1..128 chars)
+//   - title: string (required, 1..200 chars)
+//   - stream: 'ITES' | 'Logistics' | 'Other' | 'All' (required)
+//   - category: 'Interview Script' | 'PDF Guide' | 'Notes' | 'Checklist' (required)
+//   - sizeLabel: string (required, 1..60 chars)
+//   - content: string (required, 0..20000 chars)
+//   - url: http(s) URL string (optional, 0..2048 chars)
+//   - savedOffline: bool (optional)
+//
+// Collection: syllabus/{moduleId}
+//   - id: string (required, immutable, == moduleId, 1..128 chars)
+//   - number: number (required, 1..200)
+//   - title: string (required, 1..200 chars)
+//   - hours: number (required, 0..1000)
+//   - stream: 'ITES' | 'Logistics' | 'Other' (required)
+//   - subModules: list<map> (required, 0..100 items)
+//
+// Collection: syllabusProgress/{progressId}
+//   - studentId: string (required, immutable, 1..128 chars)
+//   - subModuleId: string (required, immutable, 1..64 chars)
+//   - completed: bool (required)
+//   - understood: bool (required)
+//   - updatedAt: date string or timestamp (required)
+//
+// Collection: timetable/{slotId}
+//   - id: string (required, immutable, == slotId, 1..128 chars)
+//   - batchId: string (required, 1..128 chars)
+//   - day: 'Mon' | 'Tue' | 'Wed' | 'Thu' | 'Fri' | 'Sat' (required)
+//   - timeRange: string (required, 1..60 chars)
+//   - subject: string (required, 1..150 chars)
+//   - moduleTag: string (required, 0..80 chars)
+//   - room: string (required, 0..80 chars)
+//   - trainer: string (required, 1..120 chars)
+//
+// Collection: paperPattern/{sectionId}
+//   - id: string (required, immutable, == sectionId, 1..128 chars)
+//   - stream: 'ITES' | 'Logistics' | 'Other' (required)
+//   - part: string (required, 1..80 chars)
+//   - marks: number (required, 0..500)
+//   - duration: string (required, 1..60 chars)
+//   - questionType: string (required, 1..200 chars)
+//   - topics: string (required, 1..2000 chars)
+//
+// Collection: duolingoLogs/{logId}
+//   - id: string (required, immutable, == logId, 1..128 chars)
+//   - studentId: string (required, immutable, 1..128 chars)
+//   - date: YYYY-MM-DD string (required, immutable)
+//   - minutes: number (required, 1..600)
+//   - xp: number (required, 0..50000)
+//   - streakDays: number (required, 0..3650)
+//   - lessonNote: string (optional, 0..500 chars)
+//   - screenshotUrl: http(s) URL string (optional, 0..2048 chars)
+//   - createdAt: date string or timestamp (required, immutable)
+//
+// Collection: settings/{docId}
+//   - googleFormUrl: http(s) URL string (optional, 0..2048 chars)
+//   - googleSheetJsonUrl: http(s) URL string (optional, 0..2048 chars; disallowed in settings/public)
+//   - instituteName: string (optional, 0..200 chars)
+//   - trainingCentreLabel: string (optional, 0..250 chars)
+//   - lastSyncAt: date string or timestamp (optional)
+//   - lastSyncStatus: string (optional, 0..500 chars)
+//   - geminiApiKey: FORBIDDEN (never store API keys in Firestore)
+//
+// =============================================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // =========================================================================
+    // Core Auth & Role Helpers
+    // =========================================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function userDocExists() {
+      return isAuthenticated() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function currentUserData() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    // Trusted authority check: custom claim OR pre-existing users/{uid}.role == 'admin'.
+    // Uses `.get()` on token claims to avoid evaluation errors when claims are absent.
+    function isAdmin() {
+      return isAuthenticated() && (
+        request.auth.token.get('admin', false) == true ||
+        request.auth.token.get('role', '') == 'admin' ||
+        (userDocExists() && currentUserData().role == 'admin')
+      );
+    }
+
+    function isInBatch(batchId) {
+      return userDocExists() &&
+        batchId is string &&
+        currentUserData().batchId == batchId;
+    }
+
+    function isInAnyBatch(batchIds) {
+      return userDocExists() &&
+        batchIds is list &&
+        currentUserData().batchId in batchIds;
+    }
+
+    // Standard UID integrity helpers
+    function uidUnchanged() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == request.auth.uid;
+    }
+
+    function uidNotModified() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == resource.data.uid;
+    }
+
+    // =========================================================================
+    // Schema, Type & Size Helpers
+    // =========================================================================
+
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidOptionalString(data, field, minLen, maxLen) {
+      return !(field in data) || isValidString(data[field], minLen, maxLen);
+    }
+
+    function isValidOptionalBool(data, field) {
+      return !(field in data) || data[field] is bool;
+    }
+
+    function isValidNumberRange(val, minVal, maxVal) {
+      return val is number && val >= minVal && val <= maxVal;
+    }
+
+    function isValidOptionalNumberRange(data, field, minVal, maxVal) {
+      return !(field in data) || isValidNumberRange(data[field], minVal, maxVal);
+    }
+
+    function isValidUrl(url) {
+      return url is string &&
+        url.size() <= 2048 &&
+        (url.matches("^https://.*") || url.matches("^http://.*"));
+    }
+
+    // Optional URL allows omitted or empty string '' (to match form defaults)
+    function isValidOptionalUrl(data, field) {
+      return !(field in data) ||
+        data[field] == '' ||
+        isValidUrl(data[field]);
+    }
+
+    // Strictly validates YYYY-MM-DD format (note: regex checks format, not calendar logic)
+    function isValidDateOnlyString(val) {
+      return val is string &&
+        val.size() == 10 &&
+        val.matches("^\\d{4}-\\d{2}-\\d{2}$");
+    }
+
+    // Accepts native Firestore timestamp OR formatted ISO-8601 / YYYY-MM-DD string.
+    // Prefer native Firestore `timestamp` (serverTimestamp()) for new writes.
+    function isValidDateOrTimestamp(val) {
+      return val is timestamp ||
+        (val is string && val.size() >= 10 && val.size() <= 40 &&
+          (val.matches("^\\d{4}-\\d{2}-\\d{2}$") ||
+           val.matches("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2})?(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})?$")));
+    }
+
+    function isValidOptionalDateOrTimestamp(data, field) {
+      return !(field in data) || isValidDateOrTimestamp(data[field]);
+    }
+
+    function isValidStream(val) {
+      return val in ['ITES', 'Logistics', 'Other'];
+    }
+
+    // Validates list bounds + samples entries for string type and length (CEL has no loops)
+    function isValidIdList(listVal, minLen, maxLen) {
+      return listVal is list &&
+        listVal.size() >= minLen &&
+        listVal.size() <= maxLen &&
+        (listVal.size() < 1 || isValidString(listVal[0], 1, 128)) &&
+        (listVal.size() < 2 || isValidString(listVal[1], 1, 128)) &&
+        (listVal.size() < 3 || isValidString(listVal[2], 1, 128)) &&
+        (listVal.size() < 4 || isValidString(listVal[3], 1, 128)) &&
+        (listVal.size() < 5 || isValidString(listVal[4], 1, 128)) &&
+        isValidString(listVal[listVal.size() - 1], 1, 128);
+    }
+
+    // =========================================================================
+    // Domain Validators (called in BOTH create and update rules)
+    // =========================================================================
+
+    function isValidBatch(data, batchId) {
+      return hasRequiredFields(data, ['id', 'name', 'stream', 'trainerId', 'active', 'createdAt']) &&
+        hasOnlyAllowedFields(data, ['id', 'name', 'stream', 'trainerId', 'active', 'createdAt']) &&
+        data.id == batchId &&
+        isValidString(data.id, 1, 128) &&
+        isValidString(data.name, 1, 120) &&
+        isValidStream(data.stream) &&
+        isValidString(data.trainerId, 1, 128) &&
+        data.active is bool &&
+        isValidDateOrTimestamp(data.createdAt);
+    }
+
+    function isValidUser(data, userId) {
+      return hasRequiredFields(data, ['id', 'role', 'name', 'rollNo', 'phone', 'batchId', 'startDate']) &&
+        hasOnlyAllowedFields(data, ['id', 'role', 'name', 'rollNo', 'phone', 'pin', 'batchId', 'area', 'startDate', 'avatar']) &&
+        data.id == userId &&
+        isValidString(data.id, 1, 128) &&
+        data.role in ['admin', 'student'] &&
+        isValidString(data.name, 1, 120) &&
+        isValidString(data.rollNo, 1, 40) &&
+        isValidString(data.phone, 7, 20) &&
+        isValidOptionalString(data, 'pin', 4, 128) &&
+        isValidString(data.batchId, 1, 128) &&
+        isValidOptionalString(data, 'area', 0, 150) &&
+        isValidDateOrTimestamp(data.startDate) &&
+        isValidOptionalUrl(data, 'avatar');
+    }
+
+    function isValidAssignment(data, assignmentId) {
+      return hasRequiredFields(data, ['id', 'batchIds', 'title', 'description', 'type', 'dueDate', 'createdBy', 'createdAt']) &&
+        hasOnlyAllowedFields(data, ['id', 'batchIds', 'title', 'description', 'type', 'fileUrl', 'dueDate', 'createdBy', 'createdAt']) &&
+        data.id == assignmentId &&
+        isValidString(data.id, 1, 128) &&
+        isValidIdList(data.batchIds, 1, 50) &&
+        isValidString(data.title, 1, 200) &&
+        isValidString(data.description, 0, 5000) &&
+        data.type in ['link', 'pdf', 'image', 'text'] &&
+        isValidOptionalUrl(data, 'fileUrl') &&
+        isValidDateOrTimestamp(data.dueDate) &&
+        isValidString(data.createdBy, 1, 128) &&
+        isValidDateOrTimestamp(data.createdAt);
+    }
+
+    function isValidGpsMeta(gps) {
+      return gps is map &&
+        hasRequiredFields(gps, ['lat', 'lng', 'stationName', 'address', 'capturedAt', 'isLiveGps']) &&
+        hasOnlyAllowedFields(gps, ['lat', 'lng', 'stationName', 'address', 'capturedAt', 'isLiveGps']) &&
+        isValidNumberRange(gps.lat, -90, 90) &&
+        isValidNumberRange(gps.lng, -180, 180) &&
+        isValidString(gps.stationName, 0, 200) &&
+        isValidString(gps.address, 0, 400) &&
+        isValidDateOrTimestamp(gps.capturedAt) &&
+        gps.isLiveGps is bool;
+    }
+
+    function isValidSubmission(data, submissionId) {
+      return hasRequiredFields(data, ['id', 'assignmentId', 'studentId', 'status', 'submittedAt']) &&
+        hasOnlyAllowedFields(data, [
+          'id', 'assignmentId', 'studentId', 'textAnswer', 'mediaUrl', 'mediaName',
+          'mediaType', 'gpsMeta', 'status', 'scoreBoost', 'skillId',
+          'trainerNote', 'trainerVoiceUrl', 'submittedAt'
+        ]) &&
+        data.id == submissionId &&
+        isValidString(data.id, 1, 128) &&
+        isValidString(data.assignmentId, 1, 128) &&
+        isValidString(data.studentId, 1, 128) &&
+        isValidOptionalString(data, 'textAnswer', 0, 10000) &&
+        isValidOptionalUrl(data, 'mediaUrl') &&
+        isValidOptionalString(data, 'mediaName', 0, 255) &&
+        (!('mediaType' in data) || data.mediaType in ['image', 'pdf']) &&
+        (!('gpsMeta' in data) || isValidGpsMeta(data.gpsMeta)) &&
+        data.status in ['pending', 'checked', 'retry'] &&
+        isValidOptionalNumberRange(data, 'scoreBoost', 0, 100) &&
+        isValidOptionalString(data, 'skillId', 0, 128) &&
+        isValidOptionalString(data, 'trainerNote', 0, 2000) &&
+        isValidOptionalUrl(data, 'trainerVoiceUrl') &&
+        isValidDateOrTimestamp(data.submittedAt);
+    }
+
+    function isValidAttendance(data, attendanceId) {
+      return hasRequiredFields(data, ['id', 'studentId', 'batchId', 'date', 'status']) &&
+        hasOnlyAllowedFields(data, [
+          'id', 'studentId', 'batchId', 'date', 'status',
+          'photoUrl', 'gpsLocation', 'stationName', 'timeIn',
+          'checkOutPhotoUrl', 'checkOutGps', 'checkOutStation', 'timeOut',
+          'hoursLogged', 'reason', 'source'
+        ]) &&
+        data.id == attendanceId &&
+        isValidString(data.id, 1, 128) &&
+        isValidString(data.studentId, 1, 128) &&
+        isValidString(data.batchId, 1, 128) &&
+        isValidDateOnlyString(data.date) &&
+        data.status in ['present', 'absent', 'late', 'leave'] &&
+        isValidOptionalUrl(data, 'photoUrl') &&
+        isValidOptionalString(data, 'gpsLocation', 0, 120) &&
+        isValidOptionalString(data, 'stationName', 0, 200) &&
+        isValidOptionalString(data, 'timeIn', 0, 40) &&
+        isValidOptionalUrl(data, 'checkOutPhotoUrl') &&
+        isValidOptionalString(data, 'checkOutGps', 0, 120) &&
+        isValidOptionalString(data, 'checkOutStation', 0, 200) &&
+        isValidOptionalString(data, 'timeOut', 0, 40) &&
+        isValidOptionalNumberRange(data, 'hoursLogged', 0, 24) &&
+        isValidOptionalString(data, 'reason', 0, 500) &&
+        (!('source' in data) || data.source in ['live_camera', 'ai_register_scan', 'leave_request', 'manual']);
+    }
+
+    function isValidSkillHistoryPoint(point) {
+      return point is map &&
+        hasRequiredFields(point, ['date', 'pct', 'note']) &&
+        hasOnlyAllowedFields(point, ['date', 'pct', 'note']) &&
+        isValidDateOrTimestamp(point.date) &&
+        isValidNumberRange(point.pct, 0, 100) &&
+        isValidString(point.note, 0, 300);
+    }
+
+    function isValidSkill(data, skillId) {
+      return hasRequiredFields(data, ['id', 'studentId', 'skillName', 'day1Pct', 'currentPct', 'updatedAt', 'history']) &&
+        hasOnlyAllowedFields(data, ['id', 'studentId', 'skillName', 'day1Pct', 'currentPct', 'updatedAt', 'history']) &&
+        data.id == skillId &&
+        isValidString(data.id, 1, 128) &&
+        isValidString(data.studentId, 1, 128) &&
+        isValidString(data.skillName, 1, 100) &&
+        isValidNumberRange(data.day1Pct, 0, 100) &&
+        isValidNumberRange(data.currentPct, 0, 100) &&
+        isValidDateOrTimestamp(data.updatedAt) &&
+        data.history is list &&
+        data.history.size() <= 200 &&
+        (data.history.size() == 0 ||
+          (isValidSkillHistoryPoint(data.history[0]) &&
+           isValidSkillHistoryPoint(data.history[data.history.size() - 1])));
+    }
+
+    function isValidMessage(data, messageId) {
+      return hasRequiredFields(data, ['id', 'threadId', 'senderId', 'receiverId', 'text', 'read', 'timestamp']) &&
+        hasOnlyAllowedFields(data, [
+          'id', 'threadId', 'senderId', 'receiverId', 'batchId', 'text',
+          'voiceUrl', 'imageUrl', 'fileUrl', 'fileName', 'fileSize', 'fileType',
+          'linkUrl', 'replyToId', 'replyText', 'reactions', 'read', 'timestamp'
+        ]) &&
+        data.id == messageId &&
+        isValidString(data.id, 1, 128) &&
+        isValidString(data.threadId, 1, 200) &&
+        isValidString(data.senderId, 1, 128) &&
+        isValidString(data.receiverId, 1, 128) &&
+        isValidOptionalString(data, 'batchId', 0, 128) &&
+        isValidString(data.text, 0, 4000) &&
+        isValidOptionalUrl(data, 'voiceUrl') &&
+        isValidOptionalUrl(data, 'imageUrl') &&
+        isValidOptionalUrl(data, 'fileUrl') &&
+        isValidOptionalString(data, 'fileName', 0, 255) &&
+        isValidOptionalNumberRange(data, 'fileSize', 0, 52428800) &&
+        isValidOptionalString(data, 'fileType', 0, 120) &&
+        isValidOptionalUrl(data, 'linkUrl') &&
+        isValidOptionalString(data, 'replyToId', 0, 128) &&
+        isValidOptionalString(data, 'replyText', 0, 500) &&
+        (!('reactions' in data) || (data.reactions is map && data.reactions.size() <= 50)) &&
+        data.read is bool &&
+        isValidDateOrTimestamp(data.timestamp);
+    }
+
+    function isMessageParticipant() {
+      return isAuthenticated() && (
+        resource.data.senderId == request.auth.uid ||
+        resource.data.receiverId == request.auth.uid ||
+        (resource.data.receiverId == 'batch' &&
+          'batchId' in resource.data &&
+          isInBatch(resource.data.batchId))
+      );
+    }
+
+    function isValidDailyFeedback(data, feedbackId) {
+      return hasRequiredFields(data, ['id', 'studentId', 'date', 'learned', 'difficulties', 'suggestions', 'syncedFromGoogleForm', 'createdAt']) &&
+        hasOnlyAllowedFields(data, [
+          'id', 'studentId', 'date', 'learned', 'activities', 'difficulties',
+          'suggestions', 'syncedFromGoogleForm', 'pendingSync', 'createdAt'
+        ]) &&
+        data.id == feedbackId &&
+        isValidString(data.id, 1, 128) &&
+        isValidString(data.studentId, 1, 128) &&
+        isValidDateOnlyString(data.date) &&
+        isValidString(data.learned, 1, 2000) &&
+        isValidOptionalString(data, 'activities', 0, 2000) &&
+        isValidString(data.difficulties, 0, 2000) &&
+        isValidString(data.suggestions, 0, 2000) &&
+        data.syncedFromGoogleForm is bool &&
+        isValidOptionalBool(data, 'pendingSync') &&
+        isValidDateOrTimestamp(data.createdAt);
+    }
+
+    function isValidNotice(data, noticeId) {
+      return hasRequiredFields(data, ['id', 'batchIds', 'title', 'body', 'createdBy', 'createdAt']) &&
+        hasOnlyAllowedFields(data, ['id', 'batchIds', 'title', 'body', 'createdBy', 'createdAt', 'pinned']) &&
+        data.id == noticeId &&
+        isValidString(data.id, 1, 128) &&
+        isValidIdList(data.batchIds, 1, 50) &&
+        isValidString(data.title, 1, 200) &&
+        isValidString(data.body, 1, 5000) &&
+        isValidString(data.createdBy, 1, 128) &&
+        isValidDateOrTimestamp(data.createdAt) &&
+        isValidOptionalBool(data, 'pinned');
+    }
+
+    function isValidResource(data, resourceId) {
+      return hasRequiredFields(data, ['id', 'title', 'stream', 'category', 'sizeLabel', 'content']) &&
+        hasOnlyAllowedFields(data, ['id', 'title', 'stream', 'category', 'sizeLabel', 'content', 'url', 'savedOffline']) &&
+        data.id == resourceId &&
+        isValidString(data.id, 1, 128) &&
+        isValidString(data.title, 1, 200) &&
+        (isValidStream(data.stream) || data.stream == 'All') &&
+        data.category in ['Interview Script', 'PDF Guide', 'Notes', 'Checklist'] &&
+        isValidString(data.sizeLabel, 1, 60) &&
+        isValidString(data.content, 0, 20000) &&
+        isValidOptionalUrl(data, 'url') &&
+        isValidOptionalBool(data, 'savedOffline');
+    }
+
+    function isValidSubModule(sub) {
+      return sub is map &&
+        hasRequiredFields(sub, ['id', 'title', 'summaryEn', 'summaryMr']) &&
+        hasOnlyAllowedFields(sub, ['id', 'title', 'summaryEn', 'summaryMr', 'example', 'googleQuery']) &&
+        isValidString(sub.id, 1, 64) &&
+        isValidString(sub.title, 1, 200) &&
+        isValidString(sub.summaryEn, 0, 2000) &&
+        isValidString(sub.summaryMr, 0, 2000) &&
+        isValidOptionalString(sub, 'example', 0, 1000) &&
+        isValidOptionalString(sub, 'googleQuery', 0, 200);
+    }
+
+    function isValidSyllabus(data, moduleId) {
+      return hasRequiredFields(data, ['id', 'number', 'title', 'hours', 'stream', 'subModules']) &&
+        hasOnlyAllowedFields(data, ['id', 'number', 'title', 'hours', 'stream', 'subModules']) &&
+        data.id == moduleId &&
+        isValidString(data.id, 1, 128) &&
+        isValidNumberRange(data.number, 1, 200) &&
+        isValidString(data.title, 1, 200) &&
+        isValidNumberRange(data.hours, 0, 1000) &&
+        isValidStream(data.stream) &&
+        data.subModules is list &&
+        data.subModules.size() <= 100 &&
+        (data.subModules.size() == 0 ||
+          (isValidSubModule(data.subModules[0]) &&
+           isValidSubModule(data.subModules[data.subModules.size() - 1])));
+    }
+
+    function isValidSyllabusProgress(data) {
+      return hasRequiredFields(data, ['studentId', 'subModuleId', 'completed', 'understood', 'updatedAt']) &&
+        hasOnlyAllowedFields(data, ['studentId', 'subModuleId', 'completed', 'understood', 'updatedAt']) &&
+        isValidString(data.studentId, 1, 128) &&
+        isValidString(data.subModuleId, 1, 64) &&
+        data.completed is bool &&
+        data.understood is bool &&
+        isValidDateOrTimestamp(data.updatedAt);
+    }
+
+    function isValidTimetableSlot(data, slotId) {
+      return hasRequiredFields(data, ['id', 'batchId', 'day', 'timeRange', 'subject', 'moduleTag', 'room', 'trainer']) &&
+        hasOnlyAllowedFields(data, ['id', 'batchId', 'day', 'timeRange', 'subject', 'moduleTag', 'room', 'trainer']) &&
+        data.id == slotId &&
+        isValidString(data.id, 1, 128) &&
+        isValidString(data.batchId, 1, 128) &&
+        data.day in ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] &&
+        isValidString(data.timeRange, 1, 60) &&
+        isValidString(data.subject, 1, 150) &&
+        isValidString(data.moduleTag, 0, 80) &&
+        isValidString(data.room, 0, 80) &&
+        isValidString(data.trainer, 1, 120);
+    }
+
+    function isValidPaperPattern(data, sectionId) {
+      return hasRequiredFields(data, ['id', 'stream', 'part', 'marks', 'duration', 'questionType', 'topics']) &&
+        hasOnlyAllowedFields(data, ['id', 'stream', 'part', 'marks', 'duration', 'questionType', 'topics']) &&
+        data.id == sectionId &&
+        isValidString(data.id, 1, 128) &&
+        isValidStream(data.stream) &&
+        isValidString(data.part, 1, 80) &&
+        isValidNumberRange(data.marks, 0, 500) &&
+        isValidString(data.duration, 1, 60) &&
+        isValidString(data.questionType, 1, 200) &&
+        isValidString(data.topics, 1, 2000);
+    }
+
+    function isValidDuolingoLog(data, logId) {
+      return hasRequiredFields(data, ['id', 'studentId', 'date', 'minutes', 'xp', 'streakDays', 'createdAt']) &&
+        hasOnlyAllowedFields(data, ['id', 'studentId', 'date', 'minutes', 'xp', 'streakDays', 'lessonNote', 'screenshotUrl', 'createdAt']) &&
+        data.id == logId &&
+        isValidString(data.id, 1, 128) &&
+        isValidString(data.studentId, 1, 128) &&
+        isValidDateOnlyString(data.date) &&
+        isValidNumberRange(data.minutes, 1, 600) &&
+        isValidNumberRange(data.xp, 0, 50000) &&
+        isValidNumberRange(data.streakDays, 0, 3650) &&
+        isValidOptionalString(data, 'lessonNote', 0, 500) &&
+        isValidOptionalUrl(data, 'screenshotUrl') &&
+        isValidDateOrTimestamp(data.createdAt);
+    }
+
+    function isValidSettings(data, docId) {
+      return !('geminiApiKey' in data) &&
+        !(docId == 'public' && 'googleSheetJsonUrl' in data) &&
+        hasOnlyAllowedFields(data, [
+          'googleFormUrl', 'googleSheetJsonUrl', 'instituteName',
+          'trainingCentreLabel', 'lastSyncAt', 'lastSyncStatus'
+        ]) &&
+        isValidOptionalUrl(data, 'googleFormUrl') &&
+        isValidOptionalUrl(data, 'googleSheetJsonUrl') &&
+        isValidOptionalString(data, 'instituteName', 0, 200) &&
+        isValidOptionalString(data, 'trainingCentreLabel', 0, 250) &&
+        isValidOptionalDateOrTimestamp(data, 'lastSyncAt') &&
+        isValidOptionalString(data, 'lastSyncStatus', 0, 500);
+    }
+
+    // =========================================================================
+    // Collection Rules
+    // =========================================================================
+
+    // 1. Batches — admin manages; students read only their own batch.
+    match /batches/{batchId} {
+      allow read: if isAdmin() || isInBatch(batchId);
+      allow create: if isAdmin() && isValidBatch(request.resource.data, batchId);
+      allow update: if isAdmin() &&
+        isValidBatch(request.resource.data, batchId) &&
+        areImmutableFieldsUnchanged(['id', 'createdAt']);
+      allow delete: if isAdmin();
+    }
+
+    // 2. Users — strict PII isolation (owner or admin only; no self-escalation).
+    match /users/{userId} {
+      allow read: if isOwner(userId) || isAdmin();
+      allow create: if isValidUser(request.resource.data, userId) &&
+        uidUnchanged() &&
+        (isAdmin() || (isOwner(userId) && request.resource.data.role == 'student'));
+      allow update: if isValidUser(request.resource.data, userId) &&
+        uidNotModified() &&
+        (
+          (isAdmin() && areImmutableFieldsUnchanged(['id'])) ||
+          (isOwner(userId) && areImmutableFieldsUnchanged(['id', 'role', 'rollNo', 'batchId', 'startDate']))
+        );
+      allow delete: if isAdmin();
+    }
+
+    // 3. Assignments — admin manages; students read assignments for their batch.
+    match /assignments/{assignmentId} {
+      allow read: if isAdmin() || isInAnyBatch(resource.data.batchIds);
+      allow create: if isAdmin() &&
+        isValidAssignment(request.resource.data, assignmentId) &&
+        request.resource.data.createdBy == request.auth.uid;
+      allow update: if isAdmin() &&
+        isValidAssignment(request.resource.data, assignmentId) &&
+        areImmutableFieldsUnchanged(['id', 'createdBy', 'createdAt']);
+      allow delete: if isAdmin();
+    }
+
+    // 4. Submissions — students own & submit/resubmit; admins grade & review.
+    match /submissions/{submissionId} {
+      allow read: if isAdmin() || isOwner(resource.data.studentId);
+      allow create: if isValidSubmission(request.resource.data, submissionId) &&
+        (
+          isAdmin() ||
+          (isOwner(request.resource.data.studentId) &&
+            request.resource.data.status == 'pending' &&
+            !('scoreBoost' in request.resource.data) &&
+            !('skillId' in request.resource.data) &&
+            !('trainerNote' in request.resource.data) &&
+            !('trainerVoiceUrl' in request.resource.data))
+        );
+      allow update: if isValidSubmission(request.resource.data, submissionId) &&
+        areImmutableFieldsUnchanged(['id', 'assignmentId', 'studentId', 'submittedAt']) &&
+        (
+          isAdmin() ||
+          (isOwner(resource.data.studentId) &&
+            resource.data.status in ['pending', 'retry'] &&
+            request.resource.data.status == 'pending' &&
+            areImmutableFieldsUnchanged(['scoreBoost', 'skillId', 'trainerNote', 'trainerVoiceUrl']))
+        );
+      allow delete: if isAdmin();
+    }
+
+    // 5. Attendance — students check in/out for own record; admins manage all.
+    match /attendance/{attendanceId} {
+      allow read: if isAdmin() || isOwner(resource.data.studentId);
+      allow create: if isValidAttendance(request.resource.data, attendanceId) &&
+        (
+          isAdmin() ||
+          (isOwner(request.resource.data.studentId) &&
+            isInBatch(request.resource.data.batchId) &&
+            request.resource.data.status in ['present', 'late', 'leave'] &&
+            (!('source' in request.resource.data) ||
+              request.resource.data.source in ['live_camera', 'leave_request']))
+        );
+      allow update: if isValidAttendance(request.resource.data, attendanceId) &&
+        areImmutableFieldsUnchanged(['id', 'studentId', 'batchId', 'date']) &&
+        (
+          isAdmin() ||
+          (isOwner(resource.data.studentId) &&
+            areImmutableFieldsUnchanged(['status', 'photoUrl', 'gpsLocation', 'stationName', 'timeIn', 'source']) &&
+            request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(['checkOutPhotoUrl', 'checkOutGps', 'checkOutStation', 'timeOut', 'hoursLogged', 'reason']))
+        );
+      allow delete: if isAdmin();
+    }
+
+    // 6. Skills — students read own progress; only admins create/update/delete.
+    match /skills/{skillId} {
+      allow read: if isAdmin() || isOwner(resource.data.studentId);
+      allow create: if isAdmin() && isValidSkill(request.resource.data, skillId);
+      allow update: if isAdmin() &&
+        isValidSkill(request.resource.data, skillId) &&
+        areImmutableFieldsUnchanged(['id', 'studentId']);
+      allow delete: if isAdmin();
+    }
+
+    // 7. Messages — admins manage all; participants read & mark read/react.
+    match /messages/{messageId} {
+      allow read: if isAdmin() || isMessageParticipant();
+      allow create: if isValidMessage(request.resource.data, messageId) &&
+        request.resource.data.senderId == request.auth.uid &&
+        request.resource.data.read == false &&
+        (
+          isAdmin() ||
+          (request.resource.data.receiverId != 'batch' &&
+            request.resource.data.threadId.matches("^dm:.*"))
+        );
+      allow update: if isValidMessage(request.resource.data, messageId) &&
+        areImmutableFieldsUnchanged(['id', 'threadId', 'senderId', 'receiverId', 'batchId', 'timestamp']) &&
+        (
+          isAdmin() ||
+          (isMessageParticipant() &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read', 'reactions']))
+        );
+      allow delete: if isAdmin();
+    }
+
+    // 8. Daily Feedback — students write own entries; admins sync Google Form rows.
+    match /dailyFeedback/{feedbackId} {
+      allow read: if isAdmin() || isOwner(resource.data.studentId);
+      allow create: if isValidDailyFeedback(request.resource.data, feedbackId) &&
+        (
+          isAdmin() ||
+          (isOwner(request.resource.data.studentId) &&
+            request.resource.data.syncedFromGoogleForm == false)
+        );
+      allow update: if isValidDailyFeedback(request.resource.data, feedbackId) &&
+        areImmutableFieldsUnchanged(['id', 'studentId', 'date', 'createdAt']) &&
+        (
+          isAdmin() ||
+          (isOwner(resource.data.studentId) &&
+            areImmutableFieldsUnchanged(['syncedFromGoogleForm']))
+        );
+      allow delete: if isAdmin();
+    }
+
+    // 9. Notices — admin manages; students read notices targeting their batch.
+    match /notices/{noticeId} {
+      allow read: if isAdmin() || isInAnyBatch(resource.data.batchIds);
+      allow create: if isAdmin() &&
+        isValidNotice(request.resource.data, noticeId) &&
+        request.resource.data.createdBy == request.auth.uid;
+      allow update: if isAdmin() &&
+        isValidNotice(request.resource.data, noticeId) &&
+        areImmutableFieldsUnchanged(['id', 'createdBy', 'createdAt']);
+      allow delete: if isAdmin();
+    }
+
+    // 10. Study Resources — authenticated read (no PII); admin write.
+    match /resources/{resourceId} {
+      allow read: if isAuthenticated();
+      allow create: if isAdmin() && isValidResource(request.resource.data, resourceId);
+      allow update: if isAdmin() &&
+        isValidResource(request.resource.data, resourceId) &&
+        areImmutableFieldsUnchanged(['id']);
+      allow delete: if isAdmin();
+    }
+
+    // 11. Syllabus — authenticated read (curriculum, no PII); admin write.
+    match /syllabus/{moduleId} {
+      allow read: if isAuthenticated();
+      allow create: if isAdmin() && isValidSyllabus(request.resource.data, moduleId);
+      allow update: if isAdmin() &&
+        isValidSyllabus(request.resource.data, moduleId) &&
+        areImmutableFieldsUnchanged(['id']);
+      allow delete: if isAdmin();
+    }
+
+    // 12. Syllabus Progress — student manages own checkboxes; admin reads all.
+    match /syllabusProgress/{progressId} {
+      allow read: if isAdmin() || isOwner(resource.data.studentId);
+      allow create: if isValidSyllabusProgress(request.resource.data) &&
+        (isAdmin() || isOwner(request.resource.data.studentId));
+      allow update: if isValidSyllabusProgress(request.resource.data) &&
+        areImmutableFieldsUnchanged(['studentId', 'subModuleId']) &&
+        (isAdmin() || isOwner(resource.data.studentId));
+      allow delete: if isAdmin();
+    }
+
+    // 13. Timetable — students read their batch slots; admin manages all.
+    match /timetable/{slotId} {
+      allow read: if isAdmin() || isInBatch(resource.data.batchId);
+      allow create: if isAdmin() && isValidTimetableSlot(request.resource.data, slotId);
+      allow update: if isAdmin() &&
+        isValidTimetableSlot(request.resource.data, slotId) &&
+        areImmutableFieldsUnchanged(['id']);
+      allow delete: if isAdmin();
+    }
+
+    // 14. Paper Pattern — authenticated read (exam structure, no PII); admin write.
+    match /paperPattern/{sectionId} {
+      allow read: if isAuthenticated();
+      allow create: if isAdmin() && isValidPaperPattern(request.resource.data, sectionId);
+      allow update: if isAdmin() &&
+        isValidPaperPattern(request.resource.data, sectionId) &&
+        areImmutableFieldsUnchanged(['id']);
+      allow delete: if isAdmin();
+    }
+
+    // 15. Duolingo Logs — student manages own daily logs; admin reads/manages all.
+    match /duolingoLogs/{logId} {
+      allow read: if isAdmin() || isOwner(resource.data.studentId);
+      allow create: if isValidDuolingoLog(request.resource.data, logId) &&
+        (isAdmin() || isOwner(request.resource.data.studentId));
+      allow update: if isValidDuolingoLog(request.resource.data, logId) &&
+        areImmutableFieldsUnchanged(['id', 'studentId', 'date', 'createdAt']) &&
+        (isAdmin() || isOwner(resource.data.studentId));
+      allow delete: if isAdmin() || isOwner(resource.data.studentId);
+    }
+
+    // 16. Settings — admins manage; authenticated users may read only `settings/public`.
+    //     `geminiApiKey` is explicitly rejected everywhere; `googleSheetJsonUrl` is
+    //     blocked from `settings/public` and kept admin-only in `settings/sync`.
+    match /settings/{docId} {
+      allow read: if isAdmin() || (isAuthenticated() && docId == 'public');
+      allow create: if isAdmin() && isValidSettings(request.resource.data, docId);
+      allow update: if isAdmin() && isValidSettings(request.resource.data, docId);
+      allow delete: if isAdmin();
+    }
+
+    // =========================================================================
+    // Default Deny Catch-All
+    // =========================================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

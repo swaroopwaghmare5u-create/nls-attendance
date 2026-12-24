@@ -1,0 +1,545 @@
+import React, { useState } from 'react';
+import {
+  Camera,
+  CheckCircle2,
+  Clock,
+  ExternalLink,
+  FileText,
+  Megaphone,
+  MessageSquareText,
+  Check,
+  X,
+  BookOpen,
+  Flame,
+  TrendingUp,
+  ChevronRight,
+  BookMarked,
+} from 'lucide-react';
+import {
+  Assignment,
+  AttendanceRecord,
+  Batch,
+  DailyFeedback,
+  DuolingoLog,
+  Notice,
+  Submission,
+  SyllabusModule,
+  SyllabusProgressItem,
+  User,
+} from '../types';
+import { formatShortDate, formatShortTime, haptic, isDueToday, todayISO } from '../lib/utils';
+import { MediaImg } from './MediaImg';
+
+export function StudentHome({
+  user,
+  batch,
+  users,
+  assignments,
+  submissions,
+  attendance,
+  feedback,
+  notices,
+  syllabus,
+  syllabusProgress,
+  duolingoLogs,
+  onOpenCameraCheckIn,
+  onOpenCameraCheckOut,
+  onOpenSubmitFor,
+  onOpenFeedback,
+  onGoAttendance,
+  onGoCourse,
+  onOpenDuolingo,
+  onOpenSkills,
+  onOpenNotebook,
+}: {
+  user: User;
+  batch?: Batch;
+  users: User[];
+  assignments: Assignment[];
+  submissions: Submission[];
+  attendance: AttendanceRecord[];
+  feedback: DailyFeedback[];
+  notices: Notice[];
+  syllabus: SyllabusModule[];
+  syllabusProgress: SyllabusProgressItem[];
+  duolingoLogs: DuolingoLog[];
+  onOpenCameraCheckIn: () => void;
+  onOpenCameraCheckOut: () => void;
+  onOpenSubmitFor: (assignmentId: string) => void;
+  onOpenFeedback: () => void;
+  onGoAttendance: () => void;
+  onGoCourse: (subTab?: 'syllabus' | 'timetable' | 'pattern') => void;
+  onOpenDuolingo: () => void;
+  onOpenSkills: () => void;
+  onOpenNotebook: () => void;
+}) {
+  const [showNoticeModal, setShowNoticeModal] = useState(false);
+  const [previewUrl, setPreviewUrl] = useState<{ url: string; type: 'image' | 'pdf'; title: string } | null>(null);
+
+  const today = todayISO();
+  const todayAtt = attendance.find((a) => a.studentId === user.id && a.date === today);
+  const hasCheckIn = Boolean(todayAtt && (todayAtt.status === 'present' || todayAtt.status === 'late'));
+  const hasCheckOut = Boolean(todayAtt?.timeOut);
+  const hasFeedback = feedback.some((f) => f.studentId === user.id && f.date === today);
+
+  const myDuoLogs = duolingoLogs.filter((l) => l.studentId === user.id).sort((a, b) => b.date.localeCompare(a.date));
+  const duoToday = myDuoLogs.find((l) => l.date === today);
+  const duoStreak = myDuoLogs[0]?.streakDays || 0;
+
+  const stream = batch?.stream === 'Logistics' ? 'Logistics' : 'ITES';
+  const myMods = syllabus.filter((m) => m.stream === stream);
+  const totalTopics = myMods.reduce((s, m) => s + m.subModules.length, 0);
+  const doneTopics = syllabusProgress.filter((p) => p.studentId === user.id && p.completed).length;
+
+  const batchAssignments = assignments
+    .filter((a) => a.batchIds.includes(user.batchId) || a.batchIds.includes('all'))
+    .sort((a, b) => {
+      const aToday = isDueToday(a.dueDate) ? 1 : 0;
+      const bToday = isDueToday(b.dueDate) ? 1 : 0;
+      if (aToday !== bToday) return bToday - aToday;
+      return b.createdAt.localeCompare(a.createdAt);
+    });
+
+  const pendingAssignments = batchAssignments.filter(
+    (a) => !submissions.some((s) => s.assignmentId === a.id && s.studentId === user.id && s.status !== 'retry')
+  );
+  const hasTodayWorkDone = pendingAssignments.filter((a) => isDueToday(a.dueDate)).length === 0;
+  const doneSteps = [hasCheckIn, hasTodayWorkDone, hasFeedback].filter(Boolean).length;
+
+  const batchNotices = notices
+    .filter((n) => n.batchIds.includes(user.batchId) || n.batchIds.includes('all'))
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+  const firstName = user.name.trim().split(/\s+/)[0] || 'Student';
+
+  return (
+    <div className="px-4 pt-4 pb-28 space-y-5 nls-fade-in">
+      {/* Editorial Greeting */}
+      <div className="space-y-1">
+        <div className="flex items-center gap-2">
+          <span className="w-2 h-2 rounded-full bg-[#D97757] nls-pulse" />
+          <span className="mono-label text-[11px] font-semibold text-[#6D6B72]">
+            {batch?.name || 'Active Batch'}
+          </span>
+        </div>
+        <h1 className="text-[28px] leading-[1.05] tracking-[-0.045em] font-bold text-[#1B1A1D]">
+          Hi, {firstName}
+          <span className="text-[#A3A1AA] font-semibold"> — ready for today?</span>
+        </h1>
+      </div>
+
+      {/* Elevated 3-Step Daily Checklist Card (nolimitai.app/ultra/ signature card) */}
+      <section className="ultra-elevated p-5 space-y-4">
+        {/* 3-Segment Progress Bar */}
+        <div className="grid grid-cols-3 gap-1.5">
+          {[hasCheckIn, hasTodayWorkDone, hasFeedback].map((done, i) => (
+            <div key={i} className="h-[5px] rounded-full bg-[#EDEDF0] overflow-hidden">
+              <div
+                className="h-full rounded-full transition-all duration-300"
+                style={{
+                  width: done ? '100%' : i === doneSteps ? '55%' : '0%',
+                  background: done
+                    ? '#1B8A4B'
+                    : 'linear-gradient(90deg, #D97757 0%, #F0A27F 100%)',
+                }}
+              />
+            </div>
+          ))}
+        </div>
+
+        <div className="flex items-center justify-between">
+          <span className="mono-label text-[10.5px] font-semibold text-[#6D6B72]">
+            Today's Checklist
+          </span>
+          <span className="mono-label text-[10.5px] font-semibold text-[#A3A1AA]">
+            {doneSteps} of 3 done
+          </span>
+        </div>
+
+        <div className="space-y-2">
+          {/* Step 1: Attendance */}
+          <button
+            type="button"
+            onClick={() => {
+              haptic(10);
+              if (!hasCheckIn) onOpenCameraCheckIn();
+              else if (!hasCheckOut) onOpenCameraCheckOut();
+              else onGoAttendance();
+            }}
+            className="tap w-full flex items-center justify-between p-3.5 rounded-[18px] bg-[#F4F4F6] text-left"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <span
+                className={`w-9 h-9 rounded-[12px] flex items-center justify-center shrink-0 ${
+                  hasCheckIn ? 'bg-[#1B8A4B] text-white' : 'bg-white text-[#1B1A1D] shadow-sm'
+                }`}
+              >
+                {hasCheckIn ? <Check className="w-4 h-4" strokeWidth={3} /> : <Camera className="w-4 h-4" />}
+              </span>
+              <div className="min-w-0">
+                <div className="text-[14px] font-semibold tracking-[-0.02em] text-[#1B1A1D]">
+                  {hasCheckOut ? 'Attendance complete' : hasCheckIn ? 'Check-out when leaving' : 'Mark attendance'}
+                </div>
+                <div className="text-[11.5px] text-[#6D6B72]">
+                  {hasCheckOut
+                    ? `In ${todayAtt?.timeIn} • Out ${todayAtt?.timeOut}`
+                    : hasCheckIn
+                    ? `Checked in at ${todayAtt?.timeIn}`
+                    : 'Live photo check-in'}
+                </div>
+              </div>
+            </div>
+            <span
+              className={`shrink-0 px-2.5 py-1 rounded-full text-[10.5px] font-semibold ${
+                hasCheckIn ? 'bg-[#F0F8F3] text-[#1B8A4B]' : 'bg-white text-[#1B1A1D] shadow-sm'
+              }`}
+            >
+              {hasCheckOut ? 'Done' : hasCheckIn ? 'Out' : 'Start'}
+            </span>
+          </button>
+
+          {/* Step 2: Today's Work */}
+          <button
+            type="button"
+            onClick={() => {
+              haptic(10);
+              if (pendingAssignments[0]) onOpenSubmitFor(pendingAssignments[0].id);
+            }}
+            className="tap w-full flex items-center justify-between p-3.5 rounded-[18px] bg-[#F4F4F6] text-left"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <span
+                className={`w-9 h-9 rounded-[12px] flex items-center justify-center shrink-0 ${
+                  hasTodayWorkDone ? 'bg-[#1B8A4B] text-white' : 'bg-white text-[#1B1A1D] shadow-sm'
+                }`}
+              >
+                {hasTodayWorkDone ? <Check className="w-4 h-4" strokeWidth={3} /> : <FileText className="w-4 h-4" />}
+              </span>
+              <div className="min-w-0">
+                <div className="text-[14px] font-semibold tracking-[-0.02em] text-[#1B1A1D]">
+                  Today's assignment
+                </div>
+                <div className="text-[11.5px] text-[#6D6B72]">
+                  {pendingAssignments.length === 0
+                    ? 'All tasks submitted'
+                    : `${pendingAssignments.length} pending task${pendingAssignments.length > 1 ? 's' : ''}`}
+                </div>
+              </div>
+            </div>
+            <span
+              className={`shrink-0 px-2.5 py-1 rounded-full text-[10.5px] font-semibold ${
+                hasTodayWorkDone ? 'bg-[#F0F8F3] text-[#1B8A4B]' : 'bg-white text-[#1B1A1D] shadow-sm'
+              }`}
+            >
+              {hasTodayWorkDone ? 'Done' : `${pendingAssignments.length}`}
+            </span>
+          </button>
+
+          {/* Step 3: EOD Feedback */}
+          <button
+            type="button"
+            onClick={() => {
+              haptic(10);
+              onOpenFeedback();
+            }}
+            className="tap w-full flex items-center justify-between p-3.5 rounded-[18px] bg-[#F4F4F6] text-left"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <span
+                className={`w-9 h-9 rounded-[12px] flex items-center justify-center shrink-0 ${
+                  hasFeedback ? 'bg-[#1B8A4B] text-white' : 'bg-white text-[#1B1A1D] shadow-sm'
+                }`}
+              >
+                {hasFeedback ? <Check className="w-4 h-4" strokeWidth={3} /> : <MessageSquareText className="w-4 h-4" />}
+              </span>
+              <div className="min-w-0">
+                <div className="text-[14px] font-semibold tracking-[-0.02em] text-[#1B1A1D]">
+                  Daily feedback form
+                </div>
+                <div className="text-[11.5px] text-[#6D6B72]">
+                  {hasFeedback ? 'Submitted for today' : 'Fill before leaving home'}
+                </div>
+              </div>
+            </div>
+            <span
+              className={`shrink-0 px-2.5 py-1 rounded-full text-[10.5px] font-semibold ${
+                hasFeedback ? 'bg-[#F0F8F3] text-[#1B8A4B]' : 'bg-[#FFF6F1] text-[#B4441C]'
+              }`}
+            >
+              {hasFeedback ? 'Done' : 'Fill'}
+            </span>
+          </button>
+        </div>
+      </section>
+
+      {/* Clean Quick Access Grid */}
+      <div className="grid grid-cols-2 gap-2.5">
+        <button
+          type="button"
+          onClick={() => onGoCourse('syllabus')}
+          className="tap ultra-card p-4 text-left flex flex-col justify-between min-h-[104px]"
+        >
+          <span className="w-9 h-9 rounded-[12px] bg-white shadow-sm flex items-center justify-center">
+            <BookOpen className="w-4 h-4 text-[#1B1A1D]" />
+          </span>
+          <div>
+            <div className="text-[15px] font-bold tracking-[-0.025em] text-[#1B1A1D]">Syllabus</div>
+            <div className="mono-label text-[10px] text-[#6D6B72] mt-0.5">
+              {doneTopics}/{totalTopics} done
+            </div>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenDuolingo}
+          className="tap ultra-card p-4 text-left flex flex-col justify-between min-h-[104px]"
+        >
+          <span className="w-9 h-9 rounded-[12px] bg-white shadow-sm flex items-center justify-center">
+            <Flame className="w-4 h-4 text-[#D97757]" />
+          </span>
+          <div>
+            <div className="text-[15px] font-bold tracking-[-0.025em] text-[#1B1A1D]">Duolingo</div>
+            <div className="mono-label text-[10px] text-[#6D6B72] mt-0.5">
+              {duoToday ? `${duoToday.minutes}m • ${duoStreak}d` : `${duoStreak}d streak`}
+            </div>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenSkills}
+          className="tap ultra-card p-4 text-left flex flex-col justify-between min-h-[96px]"
+        >
+          <span className="w-9 h-9 rounded-[12px] bg-white shadow-sm flex items-center justify-center">
+            <TrendingUp className="w-4 h-4 text-[#1B8A4B]" />
+          </span>
+          <div>
+            <div className="text-[15px] font-bold tracking-[-0.025em] text-[#1B1A1D]">Skills</div>
+            <div className="mono-label text-[10px] text-[#6D6B72] mt-0.5">Day 1 → Now</div>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setShowNoticeModal(true)}
+          className="tap ultra-card p-4 text-left flex flex-col justify-between min-h-[96px]"
+        >
+          <span className="w-9 h-9 rounded-[12px] bg-white shadow-sm flex items-center justify-center">
+            <Megaphone className="w-4 h-4 text-[#B4441C]" />
+          </span>
+          <div>
+            <div className="text-[15px] font-bold tracking-[-0.025em] text-[#1B1A1D]">Notices</div>
+            <div className="mono-label text-[10px] text-[#6D6B72] mt-0.5">
+              {batchNotices.length} updates
+            </div>
+          </div>
+        </button>
+
+        {/* Full-Width Voice Notebook Card */}
+        <button
+          type="button"
+          onClick={onOpenNotebook}
+          className="tap ultra-card col-span-2 p-4 text-left flex items-center justify-between gap-3"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <span className="w-10 h-10 rounded-[12px] bg-[#D97757] text-white shadow-sm flex items-center justify-center shrink-0">
+              <BookMarked className="w-5 h-5" />
+            </span>
+            <div className="min-w-0">
+              <div className="text-[15px] font-bold tracking-[-0.025em] text-[#1B1A1D]">Voice Notebook</div>
+              <div className="text-[11.5px] text-[#6D6B72] truncate">
+                Talk freely, then check exact grammar mistakes
+              </div>
+            </div>
+          </div>
+          <ChevronRight className="w-4 h-4 text-[#6D6B72] shrink-0" />
+        </button>
+      </div>
+
+      {/* Assignments Feed */}
+      <section className="space-y-3 pt-1">
+        <div className="flex items-baseline justify-between px-0.5">
+          <h2 className="text-[20px] font-bold tracking-[-0.035em] text-[#1B1A1D]">Assignments</h2>
+          <span className="text-xs text-[#6D6B72]">{batch?.name || 'All'}</span>
+        </div>
+
+        {batchAssignments.length === 0 ? (
+          <div className="ultra-card p-8 text-center space-y-1.5">
+            <CheckCircle2 className="w-8 h-8 text-[#1B8A4B] mx-auto" />
+            <div className="text-sm font-semibold text-[#1B1A1D]">You're all caught up</div>
+            <p className="text-xs text-[#6D6B72]">New assignments from your trainer appear here.</p>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {batchAssignments.map((a) => {
+              const trainer = users.find((u) => u.id === a.createdBy);
+              const sub = submissions.find((s) => s.assignmentId === a.id && s.studentId === user.id);
+              const dueToday = isDueToday(a.dueDate);
+
+              return (
+                <article key={a.id} className="ultra-card p-4 space-y-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="mono-label text-[10px] text-[#6D6B72]">
+                        {trainer?.name || 'Trainer'} • {dueToday ? 'Due Today' : formatShortDate(a.dueDate)}
+                      </div>
+                      <h3 className="text-[16px] font-bold tracking-[-0.025em] text-[#1B1A1D] mt-1 leading-snug">
+                        {a.title}
+                      </h3>
+                    </div>
+                    {sub && (
+                      <span
+                        className={`shrink-0 px-2.5 py-1 rounded-full text-[10px] font-semibold ${
+                          sub.status === 'checked'
+                            ? 'bg-[#F0F8F3] text-[#1B8A4B]'
+                            : sub.status === 'retry'
+                            ? 'bg-[#FFF6F1] text-[#B4441C]'
+                            : 'bg-white text-[#6D6B72]'
+                        }`}
+                      >
+                        {sub.status === 'checked' ? 'Checked' : sub.status === 'retry' ? 'Retry' : 'Sent'}
+                      </span>
+                    )}
+                  </div>
+
+                  <p className="text-[13.5px] text-[#6D6B72] leading-relaxed">{a.description}</p>
+
+                  {a.fileUrl && (
+                    <div className="flex flex-wrap gap-2">
+                      {a.type === 'link' && (
+                        <a
+                          href={a.fileUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="tap inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white text-xs font-semibold text-[#1B1A1D] shadow-sm"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                          Open Link
+                        </a>
+                      )}
+                      {a.type === 'pdf' && (
+                        <button
+                          type="button"
+                          onClick={() => setPreviewUrl({ url: a.fileUrl!, type: 'pdf', title: a.title })}
+                          className="tap inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white text-xs font-semibold text-[#1B1A1D] shadow-sm"
+                        >
+                          <FileText className="w-3.5 h-3.5 text-[#D97757]" />
+                          View PDF
+                        </button>
+                      )}
+                      {a.type === 'image' && (
+                        <MediaImg
+                          src={a.fileUrl}
+                          alt={a.title}
+                          className="w-full max-h-52 object-cover rounded-2xl"
+                          onClick={() => setPreviewUrl({ url: a.fileUrl!, type: 'image', title: a.title })}
+                        />
+                      )}
+                    </div>
+                  )}
+
+                  {sub?.trainerNote && (
+                    <div className="p-3 rounded-2xl bg-white text-xs text-[#1B1A1D]">
+                      <strong>Trainer note:</strong> {sub.trainerNote}
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-between pt-1">
+                    <span className="flex items-center gap-1 text-[11px] text-[#6D6B72]">
+                      <Clock className="w-3.5 h-3.5" />
+                      {formatShortTime(a.dueDate)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        haptic(12);
+                        onOpenSubmitFor(a.id);
+                      }}
+                      className={`tap px-4 h-10 rounded-[14px] text-xs font-semibold flex items-center gap-1 ${
+                        sub && sub.status !== 'retry'
+                          ? 'bg-white text-[#1B1A1D] shadow-sm'
+                          : 'bg-[#1B1A1D] text-white'
+                      }`}
+                    >
+                      {sub?.status === 'retry' ? 'Retry' : sub ? 'Open' : 'Submit'}
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* Notice Board Modal */}
+      {showNoticeModal && (
+        <div className="fixed inset-0 z-[70] bg-black/40 flex items-end sm:items-center justify-center p-3 nls-fade-in">
+          <div className="w-full max-w-[440px] max-h-[80vh] overflow-y-auto bg-white rounded-[28px] p-5 shadow-2xl space-y-3 nls-slide-up">
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-bold tracking-[-0.03em] text-[#1B1A1D]">Notices</h3>
+              <button
+                type="button"
+                onClick={() => setShowNoticeModal(false)}
+                className="tap w-9 h-9 rounded-full bg-[#F4F4F6] flex items-center justify-center text-[#1B1A1D]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="space-y-2.5">
+              {batchNotices.length === 0 ? (
+                <p className="text-xs text-[#6D6B72] py-6 text-center">No notices right now.</p>
+              ) : (
+                batchNotices.map((n) => (
+                  <div key={n.id} className="p-4 rounded-2xl bg-[#F4F4F6]">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-bold text-[#1B1A1D]">{n.title}</span>
+                      <span className="mono-label text-[10px] text-[#6D6B72]">{formatShortDate(n.createdAt)}</span>
+                    </div>
+                    <p className="text-xs text-[#6D6B72] mt-1.5 leading-relaxed">{n.body}</p>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Lightbox */}
+      {previewUrl && (
+        <div className="fixed inset-0 z-[80] bg-black/90 camera-keep-dark flex flex-col p-4">
+          <div className="flex items-center justify-between mb-3">
+            <span className="text-sm font-semibold text-white truncate pr-2">{previewUrl.title}</span>
+            <button
+              type="button"
+              onClick={() => setPreviewUrl(null)}
+              className="tap w-9 h-9 rounded-full bg-white/15 flex items-center justify-center text-white shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <div className="flex-1 rounded-2xl overflow-hidden flex items-center justify-center">
+            {previewUrl.type === 'image' ? (
+              <MediaImg src={previewUrl.url} alt={previewUrl.title} className="max-w-full max-h-full object-contain" />
+            ) : (
+              <div className="text-center p-6 space-y-3 bg-white rounded-3xl text-[#1B1A1D]">
+                <FileText className="w-12 h-12 text-[#D97757] mx-auto" />
+                <div className="text-sm font-bold">PDF Ready</div>
+                <a
+                  href={previewUrl.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-[#1B1A1D] text-sm font-semibold text-white"
+                >
+                  <ExternalLink className="w-4 h-4" />
+                  Open PDF
+                </a>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

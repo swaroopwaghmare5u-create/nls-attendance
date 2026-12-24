@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="tileBg" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#14141D" />
+      <stop offset="100%" stop-color="#050508" />
+    </linearGradient>
+    <linearGradient id="checkGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#10B981" />
+      <stop offset="100%" stop-color="#38BDF8" />
+    </linearGradient>
+    <linearGradient id="borderGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.45" />
+      <stop offset="50%" stop-color="#2B2B38" stop-opacity="0.9" />
+      <stop offset="100%" stop-color="#10B981" stop-opacity="0.45" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#tileBg)" />
+  <rect x="16" y="16" width="480" height="480" rx="100" fill="none" stroke="url(#borderGrad)" stroke-width="5" />
+  <text x="256" y="256" text-anchor="middle" dominant-baseline="central" font-family="Segoe UI, Inter, Arial, sans-serif" font-weight="900" font-size="168" letter-spacing="-4" fill="#FFFFFF">NLS</text>
+  <rect x="138" y="346" width="166" height="22" rx="11" fill="url(#checkGrad)" />
+  <circle cx="348" cy="357" r="30" fill="url(#checkGrad)" />
+  <path d="M 335 357 L 344 366 L 362 348" fill="none" stroke="#050508" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" />
+</svg>
