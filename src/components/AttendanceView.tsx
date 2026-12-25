@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { LogIn, LogOut, Clock, MapPin, AlertCircle, CheckCircle2, X } from 'lucide-react';
-import { AttendanceRecord, User } from '../types';
+import { AttendanceRecord, HolidayRecord, User } from '../types';
+import { getHolidayInfo } from '../lib/attendanceRules';
 import { formatShortDate, haptic, todayISO, uid } from '../lib/utils';
 import { MediaImg } from './MediaImg';
 
@@ -9,12 +10,14 @@ const REASONS = ['Local Train Delay', 'Not Feeling Well (Sick)', 'Family Emergen
 export function AttendanceView({
   user,
   attendance,
+  holidays = [],
   onOpenCheckIn,
   onOpenCheckOut,
   onMarkLeave,
 }: {
   user: User;
   attendance: AttendanceRecord[];
+  holidays?: HolidayRecord[];
   onOpenCheckIn: () => void;
   onOpenCheckOut: () => void;
   onMarkLeave: (record: AttendanceRecord, reason: string) => void;
@@ -24,6 +27,7 @@ export function AttendanceView({
   const [selectedPhoto, setSelectedPhoto] = useState<string | null>(null);
 
   const today = todayISO();
+  const todayHoliday = getHolidayInfo(holidays, today, user.batchId);
   const myRecords = useMemo(
     () =>
       attendance
@@ -78,6 +82,15 @@ export function AttendanceView({
         <h2 className="text-lg font-bold">Attendance</h2>
         <p className="text-xs text-[#8E8E98]">Live camera only — uploads blocked for Check-In & Check-Out</p>
       </div>
+
+      {todayHoliday.isHoliday && (
+        <div className="p-3 rounded-2xl bg-[#1A1228] border border-[#8B5CF6]/45 text-xs text-[#E9D5FF] flex items-center gap-2">
+          <span className="text-base">🎉</span>
+          <span>
+            <strong>Today is a Holiday:</strong> {todayHoliday.title}. No check-in required!
+          </span>
+        </div>
+      )}
 
       {/* Live Check-In / Check-Out Cards */}
       <div className="grid grid-cols-2 gap-2.5">
@@ -168,6 +181,9 @@ export function AttendanceView({
             <span className="flex items-center gap-1">
               <span className="w-2 h-2 rounded-full bg-[#F59E0B]" /> L
             </span>
+            <span className="flex items-center gap-1">
+              <span className="w-2 h-2 rounded-full bg-[#8B5CF6]" /> H
+            </span>
           </div>
         </div>
 
@@ -185,21 +201,26 @@ export function AttendanceView({
             const day = idx + 1;
             const dateStr = `${year}-${String(monthIdx).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
             const rec = recordMap.get(dateStr);
+            const hol = getHolidayInfo(holidays, dateStr, user.batchId);
             const isToday = dateStr === today;
             let cls = 'bg-[#121216] text-[#8E8E98] border-[#1F1F26]';
             if (rec?.status === 'present') cls = 'bg-[#082B1E] text-[#34D399] border-[#10B981]/50 font-bold';
             else if (rec?.status === 'absent') cls = 'bg-[#2C0F16] text-[#FB7185] border-[#EF4444]/50 font-bold';
             else if (rec?.status === 'late' || rec?.status === 'leave')
               cls = 'bg-[#2E2009] text-[#FBBF24] border-[#F59E0B]/50 font-bold';
+            else if (hol.isHoliday)
+              cls = 'bg-[#1C1230] text-[#C4B5FD] border-[#8B5CF6]/45 font-bold';
 
             return (
               <div
                 key={dateStr}
-                className={`h-9 rounded-xl border flex items-center justify-center text-xs ${cls} ${
+                title={hol.isHoliday ? hol.title : undefined}
+                className={`h-9 rounded-xl border flex flex-col items-center justify-center text-xs ${cls} ${
                   isToday ? 'ring-2 ring-[#8B5CF6]' : ''
                 }`}
               >
-                {day}
+                <span className="leading-none">{day}</span>
+                {!rec && hol.isHoliday && <span className="text-[7px] uppercase leading-none mt-0.5">HOL</span>}
               </div>
             );
           })}

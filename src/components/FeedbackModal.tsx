@@ -106,9 +106,12 @@ export function FeedbackModal({
     haptic(18);
     setStatusMsg(
       formRes.ok
-        ? 'Saved & recorded in Google Sheet! Your EOD ring is now GREEN.'
-        : 'Saved locally (queued for sync when internet returns).'
+        ? 'Saved & recorded in Google Sheet! Returning home...'
+        : 'Saved locally! Returning home...'
     );
+    window.setTimeout(() => {
+      onClose();
+    }, 850);
   };
 
   const history = feedback

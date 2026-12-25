@@ -262,6 +262,27 @@ export interface FirebaseClientConfig {
   appId: string;
 }
 
+export interface HolidayRecord {
+  id: string;
+  date: string; // YYYY-MM-DD
+  title: string;
+  batchIds: string[]; // ['all'] or specific batch IDs
+  createdBy: string;
+  createdAt: string;
+}
+
+export interface ScheduledEvent {
+  id: string;
+  kind: 'assignment' | 'test' | 'event';
+  title: string;
+  description: string;
+  date: string; // YYYY-MM-DD
+  time?: string; // HH:mm
+  batchIds: string[];
+  createdBy: string;
+  createdAt: string;
+}
+
 export interface RemoteAppConfig {
   id: string; // always 'global'
   geminiApiKeys?: string;
@@ -304,6 +325,8 @@ export interface AppDatabase {
   paperPattern: PaperPatternSection[];
   duolingoLogs: DuolingoLog[];
   notebookNotes: NotebookNote[];
+  holidays?: HolidayRecord[];
+  scheduledEvents?: ScheduledEvent[];
   remoteConfig?: RemoteAppConfig[];
   settings: AppSettings;
 }

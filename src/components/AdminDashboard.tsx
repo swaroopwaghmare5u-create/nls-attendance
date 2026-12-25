@@ -19,6 +19,8 @@ import {
   HardDrive,
   CalendarCheck2,
   Phone,
+  Trash2,
+  CalendarDays,
 } from 'lucide-react';
 import {
   AppDatabase,
@@ -26,8 +28,10 @@ import {
   AssignmentType,
   AttendanceRecord,
   Batch,
+  HolidayRecord,
   Notice,
   RemoteAppConfig,
+  ScheduledEvent,
   StreamType,
   Submission,
   SubmissionStatus,
@@ -52,6 +56,9 @@ export function AdminDashboard({
   driveUrl,
   requestedSection,
   onUpdateDb,
+  onDeleteAssignment,
+  onDeleteHoliday,
+  onDeleteScheduledEvent,
   onOpenChatWith,
   onSyncGoogleSheet,
   onConnectDrive,
@@ -64,6 +71,9 @@ export function AdminDashboard({
   driveUrl: string;
   requestedSection?: { section: AdminSection; nonce: number };
   onUpdateDb: (updater: (prev: AppDatabase) => AppDatabase) => void;
+  onDeleteAssignment: (id: string) => void;
+  onDeleteHoliday: (id: string) => void;
+  onDeleteScheduledEvent: (id: string) => void;
   onOpenChatWith: (threadId: string) => void;
   onSyncGoogleSheet: () => Promise<number>;
   onConnectDrive: (url: string) => Promise<{ ok: boolean; message: string }>;
@@ -113,6 +123,23 @@ export function AdminDashboard({
   const [selectedStudent, setSelectedStudent] = useState<User | null>(null);
   const [cvStudent, setCvStudent] = useState<User | null>(null);
   const [showScanner, setShowScanner] = useState(false);
+  const [confirmDelAssignId, setConfirmDelAssignId] = useState<string | null>(null);
+
+  // Holiday management (Admin/Trainer)
+  const [showHolidayModal, setShowHolidayModal] = useState(false);
+  const [holDate, setHolDate] = useState(todayISO());
+  const [holTitle, setHolTitle] = useState('Holiday');
+
+  // Schedule future Assignment / Test / Event
+  const [showScheduleModal, setShowScheduleModal] = useState(false);
+  const [evForm, setEvForm] = useState({
+    kind: 'test' as 'assignment' | 'test' | 'event',
+    title: '',
+    description: '',
+    date: todayISO(),
+    time: '10:30',
+    batchIds: [] as string[],
+  });
 
   // Submission review state
   const [reviewingSub, setReviewingSub] = useState<Submission | null>(null);
@@ -332,6 +359,70 @@ export function AdminDashboard({
     flash('Saved & pushed to all student phones!');
   };
 
+  const saveHoliday = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!holDate || !holTitle.trim()) return;
+    const rec: HolidayRecord = {
+      id: uid('hol'),
+      date: holDate,
+      title: holTitle.trim(),
+      batchIds: batchFilter === 'all' ? ['all'] : [batchFilter],
+      createdBy: admin.id,
+      createdAt: new Date().toISOString(),
+    };
+    onUpdateDb((prev) => ({
+      ...prev,
+      holidays: [...(prev.holidays || []).filter((h) => !(h.date === rec.date && h.batchIds.join(',') === rec.batchIds.join(','))), rec],
+    }));
+    setShowHolidayModal(false);
+    setHolTitle('Holiday');
+    haptic(14);
+    flash(`Holiday marked for ${formatShortDate(rec.date)}!`);
+  };
+
+  const markTodayHolidayQuick = () => {
+    const existing = (db.holidays || []).find((h) => h.date === today);
+    if (existing) {
+      setShowHolidayModal(true);
+      return;
+    }
+    const rec: HolidayRecord = {
+      id: uid('hol'),
+      date: today,
+      title: 'Centre Holiday',
+      batchIds: batchFilter === 'all' ? ['all'] : [batchFilter],
+      createdBy: admin.id,
+      createdAt: new Date().toISOString(),
+    };
+    onUpdateDb((prev) => ({ ...prev, holidays: [...(prev.holidays || []), rec] }));
+    haptic(16);
+    flash('Today marked as Holiday for students!');
+  };
+
+  const saveScheduledEvent = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!evForm.title.trim() || !evForm.date) return;
+    const ev: ScheduledEvent = {
+      id: uid('ev'),
+      kind: evForm.kind,
+      title: evForm.title.trim(),
+      description: evForm.description.trim(),
+      date: evForm.date,
+      time: evForm.time || undefined,
+      batchIds: evForm.batchIds.length ? evForm.batchIds : [batchFilter === 'all' ? 'all' : batchFilter],
+      createdBy: admin.id,
+      createdAt: new Date().toISOString(),
+    };
+    onUpdateDb((prev) => ({
+      ...prev,
+      scheduledEvents: [...(prev.scheduledEvents || []), ev],
+    }));
+    setEvForm({ kind: 'test', title: '', description: '', date: todayISO(), time: '10:30', batchIds: [] });
+    setShowScheduleModal(false);
+    haptic(16);
+    flash(`Scheduled ${ev.kind} for ${formatShortDate(ev.date)}!`);
+  };
+
   const applyScannedAttendance = (records: AttendanceRecord[], summary: string) => {
     onUpdateDb((prev) => {
       const next = [...prev.attendance];
@@ -544,6 +635,26 @@ export function AdminDashboard({
             >
               <Megaphone className="w-4 h-4 text-[#FBBF24]" />
               Broadcast
+            </button>
+          </div>
+
+          {/* Holiday Quick Row (Mark Today Holiday + Manage Holidays / Schedule Event) */}
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={markTodayHolidayQuick}
+              className="tap py-2.5 px-3 rounded-2xl bg-[#1C1230] border border-[#8B5CF6]/45 text-[11.5px] font-bold text-[#E9D5FF] flex items-center justify-center gap-1.5"
+            >
+              <CalendarDays className="w-4 h-4 text-[#C084FC]" />
+              {(db.holidays || []).some((h) => h.date === today) ? 'Manage Holidays' : 'Mark Today Holiday'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowScheduleModal(true)}
+              className="tap py-2.5 px-3 rounded-2xl bg-[#12202E] border border-[#38BDF8]/40 text-[11.5px] font-bold text-[#BAE6FD] flex items-center justify-center gap-1.5"
+            >
+              <Plus className="w-4 h-4 text-[#38BDF8]" />
+              Schedule Test / Event
             </button>
           </div>
 
@@ -779,26 +890,70 @@ export function AdminDashboard({
         </div>
       )}
 
-      {/* SECTION: ASSIGNMENTS */}
+      {/* SECTION: ASSIGNMENTS & SCHEDULED EVENTS */}
       {section === 'assignments' && (
         <div className="space-y-3">
-          <button
-            type="button"
-            onClick={() => setShowAddAssignment(true)}
-            className="tap w-full h-11 rounded-2xl nls-grad-bg text-white text-xs font-bold flex items-center justify-center gap-1.5"
-          >
-            <Plus className="w-4 h-4" /> Post New Assignment
-          </button>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => setShowAddAssignment(true)}
+              className="tap h-11 rounded-2xl nls-grad-bg text-white text-xs font-bold flex items-center justify-center gap-1.5"
+            >
+              <Plus className="w-4 h-4" /> Post Task
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowScheduleModal(true)}
+              className="tap h-11 rounded-2xl bg-[#12202E] border border-[#38BDF8]/45 text-[#BAE6FD] text-xs font-bold flex items-center justify-center gap-1.5"
+            >
+              <CalendarDays className="w-4 h-4 text-[#38BDF8]" /> Schedule Event
+            </button>
+          </div>
 
           {db.assignments
             .filter((a) => batchFilter === 'all' || a.batchIds.includes(batchFilter) || a.batchIds.includes('all'))
             .map((a) => (
               <div key={a.id} className="p-3.5 rounded-2xl bg-[#0B0B0D] border border-[#1F1F26] space-y-1.5">
                 <div className="flex items-start justify-between gap-2">
-                  <div className="text-sm font-bold text-[#F5F5F7]">{a.title}</div>
-                  <span className="text-[10px] font-semibold uppercase px-2 py-0.5 rounded-full bg-[#191923] text-[#A78BFA]">
-                    {a.type}
-                  </span>
+                  <div className="text-sm font-bold text-[#F5F5F7] flex-1 min-w-0">{a.title}</div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span className="text-[10px] font-semibold uppercase px-2 py-0.5 rounded-full bg-[#191923] text-[#A78BFA]">
+                      {a.type}
+                    </span>
+                    {confirmDelAssignId === a.id ? (
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onDeleteAssignment(a.id);
+                            setConfirmDelAssignId(null);
+                            haptic(12);
+                            flash('Assignment deleted.');
+                          }}
+                          className="tap px-2 py-0.5 rounded-full bg-[#EF4444] text-white text-[10px] font-bold"
+                        >
+                          Delete
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDelAssignId(null)}
+                          className="px-1.5 py-0.5 text-[10px] text-[#8E8E98]"
+                        >
+                          No
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDelAssignId(a.id)}
+                        className="tap w-7 h-7 rounded-full bg-[#1A1014] border border-[#442029] flex items-center justify-center text-[#FB7185]"
+                        title="Delete Assignment (Admin only)"
+                        aria-label="Delete assignment"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
                 </div>
                 <p className="text-xs text-[#A1A1AA] line-clamp-2">{a.description}</p>
                 <div className="text-[10.5px] text-[#8E8E98] flex flex-wrap gap-2 pt-1">
@@ -808,6 +963,46 @@ export function AdminDashboard({
                 </div>
               </div>
             ))}
+
+          {/* Scheduled Future Tests, Events & Assignments */}
+          {(db.scheduledEvents || []).length > 0 && (
+            <div className="space-y-2 pt-2">
+              <div className="text-xs font-bold text-[#38BDF8] uppercase tracking-wider">
+                Scheduled Upcoming ({(db.scheduledEvents || []).length})
+              </div>
+              {(db.scheduledEvents || [])
+                .filter((ev) => batchFilter === 'all' || ev.batchIds.includes(batchFilter) || ev.batchIds.includes('all'))
+                .sort((a, b) => a.date.localeCompare(b.date))
+                .map((ev) => (
+                  <div key={ev.id} className="p-3 rounded-2xl bg-[#0B0B0D] border border-[#1F1F26] flex items-start justify-between gap-2">
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="px-2 py-0.5 rounded-full text-[9.5px] font-bold uppercase bg-[#12202E] text-[#38BDF8]">
+                          {ev.kind}
+                        </span>
+                        <span className="text-[10.5px] text-[#8E8E98]">
+                          {formatShortDate(ev.date)}{ev.time ? ` • ${ev.time}` : ''}
+                        </span>
+                      </div>
+                      <div className="text-xs font-bold text-[#F5F5F7] truncate">{ev.title}</div>
+                      {ev.description && <div className="text-[11px] text-[#A1A1AA] line-clamp-2">{ev.description}</div>}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onDeleteScheduledEvent(ev.id);
+                        haptic(10);
+                        flash('Scheduled item removed.');
+                      }}
+                      className="tap w-7 h-7 rounded-full bg-[#1A1014] border border-[#442029] flex items-center justify-center text-[#FB7185] shrink-0"
+                      aria-label="Delete scheduled item"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -1138,6 +1333,112 @@ export function AdminDashboard({
             </div>
             <button type="submit" className="tap w-full h-11 rounded-xl nls-grad-bg text-white font-bold text-sm">
               Publish Assignment
+            </button>
+          </form>
+        </div>
+      )}
+
+      {/* MODAL: Manage Holidays (All Sundays are auto-marked) */}
+      {showHolidayModal && (
+        <div className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-4">
+          <div className="w-full max-w-[420px] max-h-[85vh] overflow-y-auto bg-[#0B0B0D] border border-[#1F1F26] rounded-3xl p-4 space-y-3">
+            <div className="flex justify-between items-center">
+              <h3 className="text-base font-bold">Holidays (Sundays Auto-Marked)</h3>
+              <button type="button" onClick={() => setShowHolidayModal(false)} className="w-8 h-8 rounded-full bg-[#16161E] flex items-center justify-center">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form onSubmit={saveHoliday} className="space-y-2.5">
+              <input type="date" required value={holDate} onChange={(e) => setHolDate(e.target.value)} className="w-full h-11 px-3 rounded-xl bg-[#121216] border border-[#1F1F26] text-xs" />
+              <input required placeholder="Holiday Name (e.g. Republic Day, Centre Closed)" value={holTitle} onChange={(e) => setHolTitle(e.target.value)} className="w-full h-11 px-3 rounded-xl bg-[#121216] border border-[#1F1F26] text-sm" />
+              <button type="submit" className="tap w-full h-11 rounded-xl nls-grad-bg text-white font-bold text-xs">
+                Save Holiday
+              </button>
+            </form>
+            {(db.holidays || []).length > 0 && (
+              <div className="space-y-1.5 pt-2 border-t border-[#18181F]">
+                <div className="text-[11px] font-bold text-[#8E8E98]">Custom Holidays</div>
+                {(db.holidays || [])
+                  .slice()
+                  .sort((a, b) => a.date.localeCompare(b.date))
+                  .map((h) => (
+                    <div key={h.id} className="flex items-center justify-between px-3 py-2 rounded-xl bg-[#121216] border border-[#1F1F26] text-xs">
+                      <div>
+                        <div className="font-bold text-[#F5F5F7]">{h.title}</div>
+                        <div className="text-[10.5px] text-[#8E8E98]">{formatShortDate(h.date)}</div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onDeleteHoliday(h.id);
+                          flash('Holiday removed.');
+                        }}
+                        className="tap w-7 h-7 rounded-full bg-[#1A1014] flex items-center justify-center text-[#FB7185]"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: Schedule Future Test / Event / Assignment */}
+      {showScheduleModal && (
+        <div className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-4">
+          <form onSubmit={saveScheduledEvent} className="w-full max-w-[420px] bg-[#0B0B0D] border border-[#1F1F26] rounded-3xl p-4 space-y-3">
+            <div className="flex justify-between items-center">
+              <h3 className="text-base font-bold">Schedule Test / Event / Task</h3>
+              <button type="button" onClick={() => setShowScheduleModal(false)} className="w-8 h-8 rounded-full bg-[#16161E] flex items-center justify-center">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-3 gap-1.5">
+              {(['test', 'assignment', 'event'] as const).map((k) => (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => setEvForm((p) => ({ ...p, kind: k }))}
+                  className={`py-2 rounded-xl text-xs font-bold uppercase border ${
+                    evForm.kind === k ? 'bg-[#1B1A1D] border-[#8B5CF6] text-white' : 'bg-[#121216] border-[#1F1F26] text-[#8E8E98]'
+                  }`}
+                >
+                  {k}
+                </button>
+              ))}
+            </div>
+            <input required placeholder="Title (e.g. Module 3 Practical Test)" value={evForm.title} onChange={(e) => setEvForm((p) => ({ ...p, title: e.target.value }))} className="w-full h-11 px-3 rounded-xl bg-[#121216] border border-[#1F1F26] text-sm" />
+            <div className="grid grid-cols-2 gap-2">
+              <input type="date" required value={evForm.date} onChange={(e) => setEvForm((p) => ({ ...p, date: e.target.value }))} className="h-10 px-3 rounded-xl bg-[#121216] border border-[#1F1F26] text-xs" />
+              <input type="time" value={evForm.time} onChange={(e) => setEvForm((p) => ({ ...p, time: e.target.value }))} className="h-10 px-3 rounded-xl bg-[#121216] border border-[#1F1F26] text-xs" />
+            </div>
+            <textarea rows={2} placeholder="Details / syllabus / instructions..." value={evForm.description} onChange={(e) => setEvForm((p) => ({ ...p, description: e.target.value }))} className="w-full p-3 rounded-xl bg-[#121216] border border-[#1F1F26] text-xs resize-none" />
+            <div className="flex flex-wrap gap-1.5">
+              {db.batches.map((b) => {
+                const sel = evForm.batchIds.includes(b.id);
+                return (
+                  <button
+                    type="button"
+                    key={b.id}
+                    onClick={() =>
+                      setEvForm((p) => ({
+                        ...p,
+                        batchIds: sel ? p.batchIds.filter((x) => x !== b.id) : [...p.batchIds, b.id],
+                      }))
+                    }
+                    className={`px-2.5 py-1 rounded-full text-[11px] border ${
+                      sel ? 'bg-[#251A3B] border-[#8B5CF6] text-white' : 'bg-[#121216] border-[#1F1F26] text-[#8E8E98]'
+                    }`}
+                  >
+                    {b.name}
+                  </button>
+                );
+              })}
+            </div>
+            <button type="submit" className="tap w-full h-11 rounded-xl nls-grad-bg text-white font-bold text-sm">
+              Publish to Upcoming Schedule
             </button>
           </form>
         </div>

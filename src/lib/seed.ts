@@ -108,6 +108,8 @@ export function createSeedDatabase(): AppDatabase {
     paperPattern: DEFAULT_PAPER_PATTERN,
     duolingoLogs: [],
     notebookNotes: [],
+    holidays: [],
+    scheduledEvents: [],
     settings: {
       googleFormUrl:
         (import.meta as any).env?.VITE_FEEDBACK_FORM_URL ||

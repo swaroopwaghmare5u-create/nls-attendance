@@ -21,12 +21,15 @@ import {
   Batch,
   DailyFeedback,
   DuolingoLog,
+  HolidayRecord,
   Notice,
+  ScheduledEvent,
   Submission,
   SyllabusModule,
   SyllabusProgressItem,
   User,
 } from '../types';
+import { daysFromTodayLabel, getHolidayInfo } from '../lib/attendanceRules';
 import { formatShortDate, formatShortTime, haptic, isDueToday, todayISO } from '../lib/utils';
 import { MediaImg } from './MediaImg';
 
@@ -42,6 +45,8 @@ export function StudentHome({
   syllabus,
   syllabusProgress,
   duolingoLogs,
+  holidays = [],
+  scheduledEvents = [],
   onOpenCameraCheckIn,
   onOpenCameraCheckOut,
   onOpenSubmitFor,
@@ -63,6 +68,8 @@ export function StudentHome({
   syllabus: SyllabusModule[];
   syllabusProgress: SyllabusProgressItem[];
   duolingoLogs: DuolingoLog[];
+  holidays?: HolidayRecord[];
+  scheduledEvents?: ScheduledEvent[];
   onOpenCameraCheckIn: () => void;
   onOpenCameraCheckOut: () => void;
   onOpenSubmitFor: (assignmentId: string) => void;
@@ -77,6 +84,11 @@ export function StudentHome({
   const [previewUrl, setPreviewUrl] = useState<{ url: string; type: 'image' | 'pdf'; title: string } | null>(null);
 
   const today = todayISO();
+  const todayHoliday = getHolidayInfo(holidays, today, user.batchId);
+  const upcomingEvents = scheduledEvents
+    .filter((ev) => ev.date >= today && (ev.batchIds.includes(user.batchId) || ev.batchIds.includes('all')))
+    .sort((a, b) => `${a.date} ${a.time || ''}`.localeCompare(`${b.date} ${b.time || ''}`))
+    .slice(0, 6);
   const todayAtt = attendance.find((a) => a.studentId === user.id && a.date === today);
   const hasCheckIn = Boolean(todayAtt && (todayAtt.status === 'present' || todayAtt.status === 'late'));
   const hasCheckOut = Boolean(todayAtt?.timeOut);
@@ -127,6 +139,19 @@ export function StudentHome({
           <span className="text-[#A3A1AA] font-semibold"> — ready for today?</span>
         </h1>
       </div>
+
+      {/* Holiday Banner (Sundays & Trainer-Marked Holidays) */}
+      {todayHoliday.isHoliday && (
+        <div className="ultra-card p-4 border border-[#8B5CF6]/40 bg-[#FFF4EF] flex items-center gap-3">
+          <span className="w-10 h-10 rounded-2xl bg-[#1B1A1D] text-white flex items-center justify-center text-lg shrink-0">
+            🎉
+          </span>
+          <div className="min-w-0">
+            <div className="text-[14px] font-bold text-[#1B1A1D]">Holiday Today — {todayHoliday.title}</div>
+            <div className="text-[11.5px] text-[#6D6B72]">No attendance required today. Rest well or practice Duolingo!</div>
+          </div>
+        </div>
+      )}
 
       {/* Elevated 3-Step Daily Checklist Card (nolimitai.app/ultra/ signature card) */}
       <section className="ultra-elevated p-5 space-y-4">
@@ -356,6 +381,48 @@ export function StudentHome({
           <ChevronRight className="w-4 h-4 text-[#6D6B72] shrink-0" />
         </button>
       </div>
+
+      {/* Upcoming Scheduled Tests, Events & Future Assignments */}
+      {upcomingEvents.length > 0 && (
+        <section className="space-y-2.5 pt-1">
+          <div className="flex items-baseline justify-between px-0.5">
+            <h2 className="text-[18px] font-bold tracking-[-0.03em] text-[#1B1A1D]">Upcoming Schedule</h2>
+            <span className="text-[11px] text-[#6D6B72]">{upcomingEvents.length} planned</span>
+          </div>
+          <div className="space-y-2">
+            {upcomingEvents.map((ev) => {
+              const badgeCls =
+                ev.kind === 'test'
+                  ? 'bg-[#FFF6F1] text-[#B4441C]'
+                  : ev.kind === 'event'
+                  ? 'bg-[#F0F8F3] text-[#1B8A4B]'
+                  : 'bg-white text-[#1B1A1D] shadow-sm';
+              return (
+                <div key={ev.id} className="ultra-card p-3.5 flex items-start justify-between gap-3">
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className={`px-2 py-0.5 rounded-full text-[9.5px] font-bold uppercase ${badgeCls}`}>
+                        {ev.kind}
+                      </span>
+                      <span className="mono-label text-[10px] text-[#6D6B72]">
+                        {formatShortDate(ev.date)}
+                        {ev.time ? ` • ${ev.time}` : ''}
+                      </span>
+                    </div>
+                    <div className="text-[14px] font-bold text-[#1B1A1D] truncate">{ev.title}</div>
+                    {ev.description && (
+                      <div className="text-[11.5px] text-[#6D6B72] line-clamp-2">{ev.description}</div>
+                    )}
+                  </div>
+                  <span className="shrink-0 px-2.5 py-1 rounded-full bg-white text-[10px] font-bold text-[#1B1A1D] shadow-sm">
+                    {daysFromTodayLabel(ev.date, today)}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* Assignments Feed */}
       <section className="space-y-3 pt-1">

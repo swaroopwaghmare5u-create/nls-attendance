@@ -1,4 +1,4 @@
-import { Batch } from '../types';
+import { Batch, HolidayRecord } from '../types';
 
 export interface BatchTimingRule {
   lateAfterMinutes: number; // IST minutes from midnight
@@ -120,3 +120,40 @@ export const EARLY_CHECKOUT_REASONS = [
   'Medical Appointment',
   'Trainer Permission',
 ];
+
+/** Returns true when YYYY-MM-DD falls on a Sunday (always a holiday!) */
+export function isSundayISO(iso: string): boolean {
+  if (!iso || iso.length < 10) return false;
+  const d = new Date(`${iso.slice(0, 10)}T12:00:00+05:30`);
+  if (isNaN(d.getTime())) return false;
+  return d.getUTCDay() === 0;
+}
+
+export function getHolidayInfo(
+  holidays: HolidayRecord[] | undefined,
+  iso: string,
+  batchId?: string
+): { isHoliday: boolean; title: string; isSunday: boolean; customRecord?: HolidayRecord } {
+  const custom = (holidays || []).find(
+    (h) =>
+      h.date === iso &&
+      (!batchId || h.batchIds.includes('all') || h.batchIds.includes(batchId))
+  );
+  if (custom) {
+    return { isHoliday: true, title: custom.title || 'Holiday', isSunday: isSundayISO(iso), customRecord: custom };
+  }
+  if (isSundayISO(iso)) {
+    return { isHoliday: true, title: 'Sunday Holiday', isSunday: true };
+  }
+  return { isHoliday: false, title: '', isSunday: false };
+}
+
+export function daysFromTodayLabel(targetIso: string, todayIso: string): string {
+  const t1 = new Date(`${todayIso.slice(0, 10)}T00:00:00Z`).getTime();
+  const t2 = new Date(`${targetIso.slice(0, 10)}T00:00:00Z`).getTime();
+  const diffDays = Math.round((t2 - t1) / 86400000);
+  if (diffDays === 0) return 'Today';
+  if (diffDays === 1) return 'Tomorrow';
+  if (diffDays > 1) return `In ${diffDays} days`;
+  return 'Past';
+}

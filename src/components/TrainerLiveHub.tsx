@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { AppDatabase, AttendanceRecord, User } from '../types';
 import { computeNotebookStats } from '../lib/notebookSkills';
+import { getHolidayInfo } from '../lib/attendanceRules';
 import { dmThreadId } from '../lib/notifications';
 import { formatShortDate, haptic, todayISO } from '../lib/utils';
 import { MediaImg } from './MediaImg';
@@ -587,6 +588,7 @@ export function TrainerLiveHub({
                 const day = i + 1;
                 const iso = `${calYear}-${String(calMonth).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
                 const stat = dateStatsMap.get(iso);
+                const hol = getHolidayInfo(db.holidays, iso, batchFilter === 'all' ? undefined : batchFilter);
                 const selected = selectedDate === iso;
                 const isToday = iso === today;
                 const hasData = Boolean(stat && stat.present > 0);
@@ -604,32 +606,53 @@ export function TrainerLiveHub({
                         ? 'bg-[#1B1A1D] border-[#8B5CF6] text-white'
                         : hasData
                         ? 'bg-[#08241A] border-[#10B981]/35 text-[#34D399]'
+                        : hol.isHoliday
+                        ? 'bg-[#1C1230] border-[#8B5CF6]/45 text-[#C4B5FD]'
                         : 'bg-[#121216] border-[#1F1F26] text-[#8E8E98]'
                     } ${isToday && !selected ? 'ring-1 ring-[#38BDF8]' : ''}`}
                   >
                     <span>{day}</span>
-                    {hasData && (
+                    {hasData ? (
                       <span className={`text-[8.5px] font-bold leading-none mt-0.5 ${hasWarn ? 'text-[#FBBF24]' : 'text-[#34D399]'}`}>
                         {stat!.present}P
                       </span>
-                    )}
+                    ) : hol.isHoliday ? (
+                      <span className="text-[7.5px] font-bold leading-none mt-0.5 uppercase">
+                        {hol.customRecord ? 'HOL' : 'SUN'}
+                      </span>
+                    ) : null}
                   </button>
                 );
               })}
             </div>
 
-            <div className="flex items-center justify-center gap-4 text-[10px] text-[#8E8E98] pt-1">
+            <div className="flex items-center justify-center gap-3 flex-wrap text-[10px] text-[#8E8E98] pt-1">
               <span className="flex items-center gap-1">
-                <span className="w-2.5 h-2.5 rounded bg-[#08241A] border border-[#10B981]/50" /> Present Count (P)
+                <span className="w-2.5 h-2.5 rounded bg-[#08241A] border border-[#10B981]/50" /> Present (P)
               </span>
               <span className="flex items-center gap-1">
-                <span className="w-2.5 h-2.5 rounded bg-[#261B08] border border-[#F59E0B]/50" /> Amber = Late/Early
+                <span className="w-2.5 h-2.5 rounded bg-[#261B08] border border-[#F59E0B]/50" /> Late/Early
+              </span>
+              <span className="flex items-center gap-1">
+                <span className="w-2.5 h-2.5 rounded bg-[#1C1230] border border-[#8B5CF6]/50" /> Holiday / Sun
               </span>
             </div>
           </div>
 
           {/* Selected Date Complete Attendance & Proof List */}
           <div className="space-y-2.5">
+            {(() => {
+              const selHol = getHolidayInfo(db.holidays, selectedDate, batchFilter === 'all' ? undefined : batchFilter);
+              if (!selHol.isHoliday) return null;
+              return (
+                <div className="p-3 rounded-2xl bg-[#1C1230] border border-[#8B5CF6]/45 text-xs text-[#E9D5FF] flex items-center gap-2">
+                  <span>🎉</span>
+                  <span>
+                    <strong>{formatShortDate(selectedDate)} — {selHol.title}</strong>
+                  </span>
+                </div>
+              );
+            })()}
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-sm font-extrabold">
                 Attendance on {formatShortDate(selectedDate)}

@@ -210,6 +210,8 @@ export function App() {
           if (next.notices !== prev.notices) pushChanged('notices', prev.notices, next.notices);
           if (next.duolingoLogs !== prev.duolingoLogs) pushChanged('duolingoLogs', prev.duolingoLogs, next.duolingoLogs);
           if (next.notebookNotes !== prev.notebookNotes) pushChanged('notebookNotes', prev.notebookNotes, next.notebookNotes);
+          if (next.holidays !== prev.holidays) pushChanged('holidays', prev.holidays || [], next.holidays || []);
+          if (next.scheduledEvents !== prev.scheduledEvents) pushChanged('scheduledEvents', prev.scheduledEvents || [], next.scheduledEvents || []);
           if (next.remoteConfig !== prev.remoteConfig) pushChanged('remoteConfig', prev.remoteConfig || [], next.remoteConfig || []);
           if (next.syllabusProgress !== prev.syllabusProgress) {
             batchUpsertToGoogleDrive(driveUrl, { syllabusProgress: next.syllabusProgress }).catch(() => {});
@@ -276,6 +278,8 @@ export function App() {
                 syllabusProgress: mergeSyllabusProgress(prev.syllabusProgress, remote.syllabusProgress),
                 duolingoLogs: mergeById(prev.duolingoLogs, remote.duolingoLogs),
                 notebookNotes: mergeById(prev.notebookNotes || [], remote.notebookNotes),
+                holidays: mergeById(prev.holidays || [], remote.holidays),
+                scheduledEvents: mergeById(prev.scheduledEvents || [], remote.scheduledEvents),
                 remoteConfig: remoteCfgArr,
                 settings: globalCfg
                   ? {
@@ -489,18 +493,17 @@ export function App() {
     notifyFnRef.current = fireNewItemNotifications;
   }, [fireNewItemNotifications]);
 
-  // Fast 4-second chat polling when Messages drawer is open (15s background)
+  // Fast 2.5-second chat polling when Messages drawer is open (12s background)
   useEffect(() => {
     if (!driveUrl || !online || !currentUser) return;
-    const ms = chatOpen ? 4000 : 15000;
+    const ms = chatOpen ? 2500 : 12000;
     const timer = window.setInterval(async () => {
       const msgs = await pullMessagesFromGoogleDrive(driveUrl);
       if (!msgs) return;
       setDb((prev) => {
-        if (
-          msgs.length === prev.messages.length &&
-          JSON.stringify(msgs[msgs.length - 1]) === JSON.stringify(prev.messages[prev.messages.length - 1])
-        ) {
+        const prevSig = `${prev.messages.length}:${prev.messages.map((m) => (m.read ? '1' : '0')).join('')}:${prev.messages[prev.messages.length - 1]?.id || ''}`;
+        const nextSig = `${msgs.length}:${msgs.map((m) => (m.read ? '1' : '0')).join('')}:${msgs[msgs.length - 1]?.id || ''}`;
+        if (prevSig === nextSig) {
           return prev;
         }
         const byId = new Map<string, Message>();
@@ -810,43 +813,42 @@ export function App() {
     return mine.filter((a) => !db.submissions.some((s) => s.assignmentId === a.id && s.studentId === currentUser.id && s.status !== 'retry')).length;
   }, [db.assignments, db.submissions, currentUser]);
 
-  const handleMarkCheckIn = async (
+  // INSTANT optimistic Check-In: updates UI in <50ms, uploads photo to Drive in background!
+  const handleMarkCheckIn = (
     dataUrl: string,
     gps: GpsMeta,
     lateInfo?: { reason: string; lateMinutes: number }
   ) => {
     if (!currentUser) return;
     const today = todayISO();
-    const uploaded = await uploadFileToGoogleDrive(
-      driveUrl,
-      dataUrl,
-      'attendance_photos',
-      `IN_${currentUser.rollNo}_${today}.jpg`
-    );
     const ist = nowISTFormatted(new Date(gps.capturedAt));
     const timeStr = ist.timeStr.replace(' IST', '');
+    const recordId = dbRef.current.attendance.find((a) => a.studentId === currentUser.id && a.date === today)?.id || uid('att');
+
+    // 1. Update UI immediately using compressed photo
     updateDb((prev) => {
       const idx = prev.attendance.findIndex((a) => a.studentId === currentUser.id && a.date === today);
       const next = [...prev.attendance];
       const existing = idx >= 0 ? next[idx] : undefined;
       const isLate = Boolean(lateInfo?.reason);
       const rec: AttendanceRecord = {
-        id: existing?.id || uid('att'),
+        id: existing?.id || recordId,
         studentId: currentUser.id,
         batchId: currentUser.batchId,
         date: today,
         status: isLate ? 'late' : 'present',
-        photoUrl: uploaded.url,
+        photoUrl: dataUrl,
         gpsLocation: `${gps.lat}, ${gps.lng}`,
         stationName: gps.stationName,
         timeIn: timeStr,
         checkOutPhotoUrl: existing?.checkOutPhotoUrl,
         timeOut: existing?.timeOut,
-        hoursLogged: existing?.hoursLogged || 3.5,
+        hoursLogged: existing?.hoursLogged || 2.5,
         lateMinutes: lateInfo?.lateMinutes,
         reason: isLate ? `Late (${lateInfo!.lateMinutes}m): ${lateInfo!.reason}` : existing?.reason,
         earlyLeave: existing?.earlyLeave,
         earlyLeaveReason: existing?.earlyLeaveReason,
+        earlyLeaveParentPhone: existing?.earlyLeaveParentPhone,
         source: 'live_camera',
       };
       if (idx >= 0) next[idx] = rec;
@@ -867,45 +869,59 @@ export function App() {
             batchId: currentUser.batchId,
             text: `Late Check-In Alert — ${currentUser.name} (${batchObj?.name || 'Batch'}) checked in at ${timeStr} (${lateInfo!.lateMinutes} min late). Reason: ${lateInfo!.reason}. Location: ${gps.address || gps.stationName}.`,
             read: false,
+            deliveryStatus: 'sent',
             timestamp: new Date().toISOString(),
           };
           nextMsgs.push(msg);
-          upsertToGoogleDrive(driveUrl, 'messages', msg).catch(() => {});
+          if (driveUrl) upsertToGoogleDrive(driveUrl, 'messages', msg).catch(() => {});
         }
       }
       return { ...prev, attendance: next, messages: nextMsgs };
     });
-    toast(
-      lateInfo?.reason
-        ? 'Marked Late & Trainer notified!'
-        : uploaded.inDrive
-        ? 'Live Check-In synced!'
-        : 'Live Check-In saved!'
-    );
+
+    toast(lateInfo?.reason ? 'Marked Late & Trainer notified!' : 'Check-In done! Syncing photo...');
+
+    // 2. Upload photo silently in the background & swap in Drive URL when finished
+    if (driveUrl && navigator.onLine) {
+      uploadFileToGoogleDrive(
+        driveUrl,
+        dataUrl,
+        'attendance_photos',
+        `IN_${currentUser.rollNo}_${today}.jpg`
+      )
+        .then((uploaded) => {
+          if (!uploaded.inDrive) return;
+          updateDb((prev) => ({
+            ...prev,
+            attendance: prev.attendance.map((a) =>
+              a.id === recordId ? { ...a, photoUrl: uploaded.url } : a
+            ),
+          }));
+        })
+        .catch(() => {});
+    }
   };
 
-  const handleMarkCheckOut = async (
+  // INSTANT optimistic Check-Out: updates UI in <50ms, uploads photo to Drive in background!
+  const handleMarkCheckOut = (
     dataUrl: string,
     gps: GpsMeta,
     earlyInfo?: { reason: string; earlyMinutes: number; parentPhone: string }
   ) => {
     if (!currentUser) return;
     const today = todayISO();
-    const uploaded = await uploadFileToGoogleDrive(
-      driveUrl,
-      dataUrl,
-      'attendance_photos',
-      `OUT_${currentUser.rollNo}_${today}.jpg`
-    );
     const ist = nowISTFormatted(new Date(gps.capturedAt));
     const timeStr = ist.timeStr.replace(' IST', '');
+    const recordId = dbRef.current.attendance.find((a) => a.studentId === currentUser.id && a.date === today)?.id || uid('att');
+
+    // 1. Update UI immediately using compressed photo
     updateDb((prev) => {
       const idx = prev.attendance.findIndex((a) => a.studentId === currentUser.id && a.date === today);
       const next = [...prev.attendance];
       const existing = idx >= 0 ? next[idx] : undefined;
       const isEarly = Boolean(earlyInfo?.reason);
       const rec: AttendanceRecord = {
-        id: existing?.id || uid('att'),
+        id: existing?.id || recordId,
         studentId: currentUser.id,
         batchId: currentUser.batchId,
         date: today,
@@ -914,11 +930,11 @@ export function App() {
         gpsLocation: existing?.gpsLocation || `${gps.lat}, ${gps.lng}`,
         stationName: existing?.stationName || gps.stationName,
         timeIn: existing?.timeIn,
-        checkOutPhotoUrl: uploaded.url,
+        checkOutPhotoUrl: dataUrl,
         checkOutGps: `${gps.lat}, ${gps.lng}`,
         checkOutStation: gps.stationName,
         timeOut: timeStr,
-        hoursLogged: existing?.hoursLogged || 3.5,
+        hoursLogged: existing?.hoursLogged || 2.5,
         lateMinutes: existing?.lateMinutes,
         reason: existing?.reason,
         earlyLeave: isEarly ? true : existing?.earlyLeave,
@@ -946,21 +962,37 @@ export function App() {
             batchId: currentUser.batchId,
             text: `Early Check-Out Alert — ${currentUser.name} (${batchObj?.name || 'Batch'}) left early at ${timeStr} (${earlyInfo!.earlyMinutes} min before end time). Reason: ${earlyInfo!.reason}. Parent Phone: ${earlyInfo!.parentPhone}. Location: ${gps.address || gps.stationName}.`,
             read: false,
+            deliveryStatus: 'sent',
             timestamp: new Date().toISOString(),
           };
           nextMsgs.push(msg);
-          upsertToGoogleDrive(driveUrl, 'messages', msg).catch(() => {});
+          if (driveUrl) upsertToGoogleDrive(driveUrl, 'messages', msg).catch(() => {});
         }
       }
       return { ...prev, attendance: next, messages: nextMsgs };
     });
-    toast(
-      earlyInfo?.reason
-        ? 'Early Check-Out saved & Trainer notified!'
-        : uploaded.inDrive
-        ? 'Live Check-Out synced!'
-        : 'Live Check-Out saved!'
-    );
+
+    toast(earlyInfo?.reason ? 'Early Check-Out saved & Trainer notified!' : 'Check-Out done! Syncing photo...');
+
+    // 2. Upload photo silently in the background & swap in Drive URL when finished
+    if (driveUrl && navigator.onLine) {
+      uploadFileToGoogleDrive(
+        driveUrl,
+        dataUrl,
+        'attendance_photos',
+        `OUT_${currentUser.rollNo}_${today}.jpg`
+      )
+        .then((uploaded) => {
+          if (!uploaded.inDrive) return;
+          updateDb((prev) => ({
+            ...prev,
+            attendance: prev.attendance.map((a) =>
+              a.id === recordId ? { ...a, checkOutPhotoUrl: uploaded.url } : a
+            ),
+          }));
+        })
+        .catch(() => {});
+    }
   };
 
   const handleAttachCameraPhoto = (dataUrl: string, gps: GpsMeta) => {
@@ -1090,27 +1122,50 @@ export function App() {
 
   const handleSendMessage = useCallback(
     (msg: Message) => {
+      const optimistic: Message = { ...msg, deliveryStatus: msg.imageUrl?.startsWith('data:') || msg.fileUrl?.startsWith('data:') ? 'sending' : 'sent' };
       setDb((prev) => {
-        const next = { ...prev, messages: [...prev.messages, msg] };
+        const next = { ...prev, messages: [...prev.messages, optimistic] };
         saveDatabase(next);
         return next;
       });
       if (driveUrl && !msg.imageUrl?.startsWith('data:') && !msg.fileUrl?.startsWith('data:')) {
-        upsertToGoogleDrive(driveUrl, 'messages', { ...msg, deliveryStatus: 'sent' }).then((ok) => {
-          if (ok) {
-            setDb((prev) => {
-              const next = {
-                ...prev,
-                messages: prev.messages.map((m) => (m.id === msg.id ? { ...m, deliveryStatus: 'sent' as const } : m)),
-              };
-              saveDatabase(next);
-              return next;
-            });
-          }
-        });
+        upsertToGoogleDrive(driveUrl, 'messages', optimistic).catch(() => {});
       }
     },
     [driveUrl]
+  );
+
+  const handleDeleteAssignment = useCallback(
+    (assignmentId: string) => {
+      updateDb((prev) => ({
+        ...prev,
+        assignments: prev.assignments.filter((a) => a.id !== assignmentId),
+      }));
+      if (driveUrl) deleteFromGoogleDrive(driveUrl, 'assignments', assignmentId).catch(() => {});
+    },
+    [updateDb, driveUrl]
+  );
+
+  const handleDeleteHoliday = useCallback(
+    (holidayId: string) => {
+      updateDb((prev) => ({
+        ...prev,
+        holidays: (prev.holidays || []).filter((h) => h.id !== holidayId),
+      }));
+      if (driveUrl) deleteFromGoogleDrive(driveUrl, 'holidays', holidayId).catch(() => {});
+    },
+    [updateDb, driveUrl]
+  );
+
+  const handleDeleteScheduledEvent = useCallback(
+    (eventId: string) => {
+      updateDb((prev) => ({
+        ...prev,
+        scheduledEvents: (prev.scheduledEvents || []).filter((e) => e.id !== eventId),
+      }));
+      if (driveUrl) deleteFromGoogleDrive(driveUrl, 'scheduledEvents', eventId).catch(() => {});
+    },
+    [updateDb, driveUrl]
   );
 
   const handleUpdateMessage = useCallback(
@@ -1355,6 +1410,9 @@ export function App() {
             driveUrl={driveUrl}
             requestedSection={adminRequestedSection}
             onUpdateDb={updateDb}
+            onDeleteAssignment={handleDeleteAssignment}
+            onDeleteHoliday={handleDeleteHoliday}
+            onDeleteScheduledEvent={handleDeleteScheduledEvent}
             onOpenChatWith={(tid) => {
               setChatThreadId(tid);
               setChatOpen(true);
@@ -1379,6 +1437,8 @@ export function App() {
                 syllabus={db.syllabus}
                 syllabusProgress={db.syllabusProgress}
                 duolingoLogs={db.duolingoLogs}
+                holidays={db.holidays || []}
+                scheduledEvents={db.scheduledEvents || []}
                 onOpenCameraCheckIn={() => openCamera('checkin')}
                 onOpenCameraCheckOut={() => openCamera('checkout')}
                 onOpenSubmitFor={(asgId) => {
@@ -1429,6 +1489,7 @@ export function App() {
               <AttendanceView
                 user={currentUser}
                 attendance={db.attendance}
+                holidays={db.holidays || []}
                 onOpenCheckIn={() => openCamera('checkin')}
                 onOpenCheckOut={() => openCamera('checkout')}
                 onMarkLeave={handleMarkLeave}

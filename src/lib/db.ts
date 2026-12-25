@@ -97,6 +97,8 @@ export function loadDatabase(): AppDatabase {
           paperPattern: parsed.paperPattern?.length ? parsed.paperPattern : seed.paperPattern,
           duolingoLogs: Array.isArray(parsed.duolingoLogs) ? parsed.duolingoLogs : seed.duolingoLogs,
           notebookNotes: mergedNotes,
+          holidays: Array.isArray(parsed.holidays) ? parsed.holidays : [],
+          scheduledEvents: Array.isArray(parsed.scheduledEvents) ? parsed.scheduledEvents : [],
           settings: {
             ...seed.settings,
             ...(parsed.settings || {}),
