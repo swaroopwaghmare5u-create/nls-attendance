@@ -21,10 +21,14 @@ import {
   Phone,
   Trash2,
   CalendarDays,
+  BookOpenCheck,
+  Maximize2,
+  Send,
 } from 'lucide-react';
 import {
   AppDatabase,
   Assignment,
+  AssignmentCompletionMode,
   AssignmentType,
   AttendanceRecord,
   Batch,
@@ -46,6 +50,7 @@ import { MediaImg } from './MediaImg';
 import { CvModal } from './CvModal';
 import { AttendanceScannerModal } from './AttendanceScannerModal';
 import { TrainerLiveHub } from './TrainerLiveHub';
+import { AssignmentViewerModal } from './AssignmentViewerModal';
 
 type AdminSection = 'overview' | 'live' | 'students' | 'assignments' | 'submissions' | 'settings';
 
@@ -54,6 +59,7 @@ export function AdminDashboard({
   db,
   driveStatus,
   driveUrl,
+  darkMode = false,
   requestedSection,
   onUpdateDb,
   onDeleteAssignment,
@@ -69,6 +75,7 @@ export function AdminDashboard({
   db: AppDatabase;
   driveStatus: 'local' | 'live';
   driveUrl: string;
+  darkMode?: boolean;
   requestedSection?: { section: AdminSection; nonce: number };
   onUpdateDb: (updater: (prev: AppDatabase) => AppDatabase) => void;
   onDeleteAssignment: (id: string) => void;
@@ -106,10 +113,12 @@ export function AdminDashboard({
   });
 
   const [showAddAssignment, setShowAddAssignment] = useState(false);
+  const [viewingAssignment, setViewingAssignment] = useState<Assignment | null>(null);
   const [asForm, setAsForm] = useState({
     title: '',
     description: '',
     type: 'text' as AssignmentType,
+    completionMode: 'submit' as AssignmentCompletionMode,
     fileUrl: '',
     dueDate: `${todayISO()}T18:00`,
     batchIds: [] as string[],
@@ -247,6 +256,7 @@ export function AdminDashboard({
       title: asForm.title.trim(),
       description: asForm.description.trim(),
       type: asForm.type,
+      completionMode: asForm.completionMode,
       fileUrl: asForm.fileUrl.trim() || undefined,
       dueDate: asForm.dueDate,
       createdBy: admin.id,
@@ -254,8 +264,8 @@ export function AdminDashboard({
     };
     onUpdateDb((prev) => ({ ...prev, assignments: [asg, ...prev.assignments] }));
     setShowAddAssignment(false);
-    setAsForm({ title: '', description: '', type: 'text', fileUrl: '', dueDate: `${today}T18:00`, batchIds: [] });
-    flash('Assignment posted!');
+    setAsForm({ title: '', description: '', type: 'text', completionMode: 'submit', fileUrl: '', dueDate: `${today}T18:00`, batchIds: [] });
+    flash(asg.completionMode === 'read_understand' ? 'Read & Understand task posted!' : 'Assignment posted!');
   };
 
   const sendBroadcast = (e: React.FormEvent) => {
@@ -912,57 +922,99 @@ export function AdminDashboard({
 
           {db.assignments
             .filter((a) => batchFilter === 'all' || a.batchIds.includes(batchFilter) || a.batchIds.includes('all'))
-            .map((a) => (
-              <div key={a.id} className="p-3.5 rounded-2xl bg-[#0B0B0D] border border-[#1F1F26] space-y-1.5">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="text-sm font-bold text-[#F5F5F7] flex-1 min-w-0">{a.title}</div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <span className="text-[10px] font-semibold uppercase px-2 py-0.5 rounded-full bg-[#191923] text-[#A78BFA]">
-                      {a.type}
-                    </span>
-                    {confirmDelAssignId === a.id ? (
-                      <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onDeleteAssignment(a.id);
-                            setConfirmDelAssignId(null);
-                            haptic(12);
-                            flash('Assignment deleted.');
-                          }}
-                          className="tap px-2 py-0.5 rounded-full bg-[#EF4444] text-white text-[10px] font-bold"
-                        >
-                          Delete
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDelAssignId(null)}
-                          className="px-1.5 py-0.5 text-[10px] text-[#8E8E98]"
-                        >
-                          No
-                        </button>
+            .map((a) => {
+              const isReadMode = a.completionMode === 'read_understand';
+              const targetCount = db.users.filter(
+                (u) => u.role === 'student' && (a.batchIds.includes('all') || a.batchIds.includes(u.batchId))
+              ).length;
+              const taskSubs = db.submissions.filter((s) => s.assignmentId === a.id);
+              const doneCount = taskSubs.filter((s) => s.status !== 'retry').length;
+              const understoodCount = taskSubs.filter((s) => Boolean(s.understood)).length;
+
+              return (
+                <div
+                  key={a.id}
+                  onClick={() => {
+                    haptic(8);
+                    setViewingAssignment(a);
+                  }}
+                  className="p-3.5 rounded-2xl bg-[#0B0B0D] border border-[#1F1F26] space-y-2 cursor-pointer active:scale-[0.99] transition-transform"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5 flex-wrap mb-1">
+                        {isReadMode ? (
+                          <span className="inline-flex items-center gap-1 text-[9.5px] font-bold uppercase px-2 py-0.5 rounded-full bg-[#0E2433] text-[#38BDF8]">
+                            <BookOpenCheck className="w-2.5 h-2.5" /> Read & Understand
+                          </span>
+                        ) : (
+                          <span className="text-[9.5px] font-semibold uppercase px-2 py-0.5 rounded-full bg-[#191923] text-[#A78BFA]">
+                            {a.type}
+                          </span>
+                        )}
                       </div>
-                    ) : (
+                      <div className="text-sm font-bold text-[#F5F5F7] truncate">{a.title}</div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0" onClick={(e) => e.stopPropagation()}>
                       <button
                         type="button"
-                        onClick={() => setConfirmDelAssignId(a.id)}
-                        className="tap w-7 h-7 rounded-full bg-[#1A1014] border border-[#442029] flex items-center justify-center text-[#FB7185]"
-                        title="Delete Assignment (Admin only)"
-                        aria-label="Delete assignment"
+                        onClick={() => setViewingAssignment(a)}
+                        className="tap w-7 h-7 rounded-full bg-[#14141C] border border-[#242430] flex items-center justify-center text-[#A1A1AA]"
+                        title="Open Fullscreen Viewer"
+                        aria-label="Open fullscreen"
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
+                        <Maximize2 className="w-3.5 h-3.5" />
                       </button>
-                    )}
+                      {confirmDelAssignId === a.id ? (
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onDeleteAssignment(a.id);
+                              setConfirmDelAssignId(null);
+                              haptic(12);
+                              flash('Assignment deleted.');
+                            }}
+                            className="tap px-2 py-0.5 rounded-full bg-[#EF4444] text-white text-[10px] font-bold"
+                          >
+                            Delete
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDelAssignId(null)}
+                            className="px-1.5 py-0.5 text-[10px] text-[#8E8E98]"
+                          >
+                            No
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDelAssignId(a.id)}
+                          className="tap w-7 h-7 rounded-full bg-[#1A1014] border border-[#442029] flex items-center justify-center text-[#FB7185]"
+                          title="Delete Assignment (Admin only)"
+                          aria-label="Delete assignment"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <p className="text-xs text-[#A1A1AA] line-clamp-2">{a.description}</p>
+                  <div className="flex items-center justify-between gap-2 pt-1">
+                    <div className="text-[10.5px] text-[#8E8E98] truncate">
+                      Due: {formatShortDate(a.dueDate)} {formatShortTime(a.dueDate)} •{' '}
+                      {a.batchIds.map((id) => db.batches.find((b) => b.id === id)?.name || id).join(', ')}
+                    </div>
+                    <span className="shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#082B1E] text-[#34D399]">
+                      {isReadMode
+                        ? `${doneCount}/${targetCount} read (${understoodCount} ✓)`
+                        : `${doneCount}/${targetCount} sent`}
+                    </span>
                   </div>
                 </div>
-                <p className="text-xs text-[#A1A1AA] line-clamp-2">{a.description}</p>
-                <div className="text-[10.5px] text-[#8E8E98] flex flex-wrap gap-2 pt-1">
-                  <span>Due: {formatShortDate(a.dueDate)} {formatShortTime(a.dueDate)}</span>
-                  <span>•</span>
-                  <span>Batches: {a.batchIds.map((id) => db.batches.find((b) => b.id === id)?.name || id).join(', ')}</span>
-                </div>
-              </div>
-            ))}
+              );
+            })}
 
           {/* Scheduled Future Tests, Events & Assignments */}
           {(db.scheduledEvents || []).length > 0 && (
@@ -1291,6 +1343,33 @@ export function AdminDashboard({
             </div>
             <input required placeholder="Assignment Title" value={asForm.title} onChange={(e) => setAsForm({ ...asForm, title: e.target.value })} className="w-full h-11 px-3 rounded-xl bg-[#121216] border border-[#1F1F26] text-sm" />
             <textarea rows={3} required placeholder="Simple step-by-step instructions..." value={asForm.description} onChange={(e) => setAsForm({ ...asForm, description: e.target.value })} className="w-full p-3 rounded-xl bg-[#121216] border border-[#1F1F26] text-sm resize-none" />
+            <div className="space-y-1">
+              <div className="text-[11px] text-[#8E8E98]">How should students complete this?</div>
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setAsForm((p) => ({ ...p, completionMode: 'submit' }))}
+                  className={`py-2 px-2 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 border ${
+                    asForm.completionMode === 'submit'
+                      ? 'bg-[#251A3B] border-[#8B5CF6] text-white'
+                      : 'bg-[#121216] border-[#1F1F26] text-[#8E8E98]'
+                  }`}
+                >
+                  <Send className="w-3 h-3" /> Submission
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAsForm((p) => ({ ...p, completionMode: 'read_understand' }))}
+                  className={`py-2 px-2 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 border ${
+                    asForm.completionMode === 'read_understand'
+                      ? 'bg-[#0E2433] border-[#38BDF8] text-[#BAE6FD]'
+                      : 'bg-[#121216] border-[#1F1F26] text-[#8E8E98]'
+                  }`}
+                >
+                  <BookOpenCheck className="w-3 h-3" /> Read & Understand
+                </button>
+              </div>
+            </div>
             <div className="grid grid-cols-2 gap-2">
               <select value={asForm.type} onChange={(e) => setAsForm({ ...asForm, type: e.target.value as AssignmentType })} className="h-11 px-3 rounded-xl bg-[#121216] border border-[#1F1F26] text-xs">
                 <option value="text">Text / Photo Task</option>
@@ -1339,6 +1418,26 @@ export function AdminDashboard({
       )}
 
       {/* MODAL: Manage Holidays (All Sundays are auto-marked) */}
+      {viewingAssignment && (
+        <AssignmentViewerModal
+          assignment={viewingAssignment}
+          mode="trainer"
+          darkMode={darkMode}
+          trainerName={db.users.find((u) => u.id === viewingAssignment.createdBy)?.name || admin.name}
+          batches={db.batches}
+          targetStudents={db.users.filter(
+            (u) => u.role === 'student' && (viewingAssignment.batchIds.includes('all') || viewingAssignment.batchIds.includes(u.batchId))
+          )}
+          allSubmissions={db.submissions}
+          onOpenChatWithStudent={(studentId) => onOpenChatWith(`dm:${[admin.id, studentId].sort().join('_')}`)}
+          onDeleteAssignment={(id) => {
+            onDeleteAssignment(id);
+            flash('Assignment deleted.');
+          }}
+          onClose={() => setViewingAssignment(null)}
+        />
+      )}
+
       {showHolidayModal && (
         <div className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-4">
           <div className="w-full max-w-[420px] max-h-[85vh] overflow-y-auto bg-[#0B0B0D] border border-[#1F1F26] rounded-3xl p-4 space-y-3">

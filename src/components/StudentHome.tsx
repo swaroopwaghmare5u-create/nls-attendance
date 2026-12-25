@@ -10,10 +10,12 @@ import {
   Check,
   X,
   BookOpen,
+  BookOpenCheck,
   Flame,
   TrendingUp,
   ChevronRight,
   BookMarked,
+  Maximize2,
 } from 'lucide-react';
 import {
   Assignment,
@@ -32,6 +34,7 @@ import {
 import { daysFromTodayLabel, getHolidayInfo } from '../lib/attendanceRules';
 import { formatShortDate, formatShortTime, haptic, isDueToday, todayISO } from '../lib/utils';
 import { MediaImg } from './MediaImg';
+import { AssignmentViewerModal } from './AssignmentViewerModal';
 
 export function StudentHome({
   user,
@@ -47,9 +50,11 @@ export function StudentHome({
   duolingoLogs,
   holidays = [],
   scheduledEvents = [],
+  darkMode = false,
   onOpenCameraCheckIn,
   onOpenCameraCheckOut,
   onOpenSubmitFor,
+  onMarkReadUnderstood,
   onOpenFeedback,
   onGoAttendance,
   onGoCourse,
@@ -70,9 +75,11 @@ export function StudentHome({
   duolingoLogs: DuolingoLog[];
   holidays?: HolidayRecord[];
   scheduledEvents?: ScheduledEvent[];
+  darkMode?: boolean;
   onOpenCameraCheckIn: () => void;
   onOpenCameraCheckOut: () => void;
   onOpenSubmitFor: (assignmentId: string) => void;
+  onMarkReadUnderstood?: (assignment: Assignment, understood: boolean) => void;
   onOpenFeedback: () => void;
   onGoAttendance: () => void;
   onGoCourse: (subTab?: 'syllabus' | 'timetable' | 'pattern') => void;
@@ -81,7 +88,7 @@ export function StudentHome({
   onOpenNotebook: () => void;
 }) {
   const [showNoticeModal, setShowNoticeModal] = useState(false);
-  const [previewUrl, setPreviewUrl] = useState<{ url: string; type: 'image' | 'pdf'; title: string } | null>(null);
+  const [viewingAssignment, setViewingAssignment] = useState<Assignment | null>(null);
 
   const today = todayISO();
   const todayHoliday = getHolidayInfo(holidays, today, user.batchId);
@@ -443,34 +450,61 @@ export function StudentHome({
               const trainer = users.find((u) => u.id === a.createdBy);
               const sub = submissions.find((s) => s.assignmentId === a.id && s.studentId === user.id);
               const dueToday = isDueToday(a.dueDate);
+              const isReadMode = a.completionMode === 'read_understand';
+              const isRead = Boolean(sub?.readCompletedAt || (isReadMode && sub?.status === 'checked'));
+              const isUnderstood = Boolean(sub?.understood);
 
               return (
-                <article key={a.id} className="ultra-card p-4 space-y-3">
+                <article
+                  key={a.id}
+                  onClick={() => {
+                    haptic(8);
+                    setViewingAssignment(a);
+                  }}
+                  className="ultra-card p-4 space-y-3 cursor-pointer active:scale-[0.99] transition-transform"
+                >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="mono-label text-[10px] text-[#6D6B72]">
-                        {trainer?.name || 'Trainer'} • {dueToday ? 'Due Today' : formatShortDate(a.dueDate)}
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="mono-label text-[10px] text-[#6D6B72]">
+                          {trainer?.name || 'Trainer'} • {dueToday ? 'Due Today' : formatShortDate(a.dueDate)}
+                        </span>
+                        {isReadMode && (
+                          <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full text-[9px] font-bold uppercase bg-[#EAF6FD] text-[#0369A1]">
+                            <BookOpenCheck className="w-2.5 h-2.5" /> Read & Understand
+                          </span>
+                        )}
                       </div>
                       <h3 className="text-[16px] font-bold tracking-[-0.025em] text-[#1B1A1D] mt-1 leading-snug">
                         {a.title}
                       </h3>
                     </div>
-                    {sub && (
+                    {sub ? (
                       <span
                         className={`shrink-0 px-2.5 py-1 rounded-full text-[10px] font-semibold ${
-                          sub.status === 'checked'
+                          isUnderstood || sub.status === 'checked'
                             ? 'bg-[#F0F8F3] text-[#1B8A4B]'
                             : sub.status === 'retry'
                             ? 'bg-[#FFF6F1] text-[#B4441C]'
                             : 'bg-white text-[#6D6B72]'
                         }`}
                       >
-                        {sub.status === 'checked' ? 'Checked' : sub.status === 'retry' ? 'Retry' : 'Sent'}
+                        {isUnderstood
+                          ? 'Understood ✓'
+                          : isRead
+                          ? 'Read ✓'
+                          : sub.status === 'checked'
+                          ? 'Checked'
+                          : sub.status === 'retry'
+                          ? 'Retry'
+                          : 'Sent'}
                       </span>
+                    ) : (
+                      <Maximize2 className="w-3.5 h-3.5 text-[#A3A1AA] shrink-0 mt-1" />
                     )}
                   </div>
 
-                  <p className="text-[13.5px] text-[#6D6B72] leading-relaxed">{a.description}</p>
+                  <p className="text-[13.5px] text-[#6D6B72] leading-relaxed line-clamp-3">{a.description}</p>
 
                   {a.fileUrl && (
                     <div className="flex flex-wrap gap-2">
@@ -479,6 +513,7 @@ export function StudentHome({
                           href={a.fileUrl}
                           target="_blank"
                           rel="noreferrer"
+                          onClick={(e) => e.stopPropagation()}
                           className="tap inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white text-xs font-semibold text-[#1B1A1D] shadow-sm"
                         >
                           <ExternalLink className="w-3.5 h-3.5" />
@@ -488,11 +523,15 @@ export function StudentHome({
                       {a.type === 'pdf' && (
                         <button
                           type="button"
-                          onClick={() => setPreviewUrl({ url: a.fileUrl!, type: 'pdf', title: a.title })}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            haptic(10);
+                            setViewingAssignment(a);
+                          }}
                           className="tap inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white text-xs font-semibold text-[#1B1A1D] shadow-sm"
                         >
                           <FileText className="w-3.5 h-3.5 text-[#D97757]" />
-                          View PDF
+                          Open Fullscreen PDF
                         </button>
                       )}
                       {a.type === 'image' && (
@@ -500,7 +539,10 @@ export function StudentHome({
                           src={a.fileUrl}
                           alt={a.title}
                           className="w-full max-h-52 object-cover rounded-2xl"
-                          onClick={() => setPreviewUrl({ url: a.fileUrl!, type: 'image', title: a.title })}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setViewingAssignment(a);
+                          }}
                         />
                       )}
                     </div>
@@ -512,26 +554,61 @@ export function StudentHome({
                     </div>
                   )}
 
-                  <div className="flex items-center justify-between pt-1">
+                  <div className="flex items-center justify-between gap-2 pt-1">
                     <span className="flex items-center gap-1 text-[11px] text-[#6D6B72]">
                       <Clock className="w-3.5 h-3.5" />
                       {formatShortTime(a.dueDate)}
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        haptic(12);
-                        onOpenSubmitFor(a.id);
-                      }}
-                      className={`tap px-4 h-10 rounded-[14px] text-xs font-semibold flex items-center gap-1 ${
-                        sub && sub.status !== 'retry'
-                          ? 'bg-white text-[#1B1A1D] shadow-sm'
-                          : 'bg-[#1B1A1D] text-white'
-                      }`}
-                    >
-                      {sub?.status === 'retry' ? 'Retry' : sub ? 'Open' : 'Submit'}
-                      <ChevronRight className="w-3.5 h-3.5" />
-                    </button>
+
+                    {isReadMode ? (
+                      <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            haptic(10);
+                            onMarkReadUnderstood?.(a, false);
+                          }}
+                          className={`tap px-3 h-9 rounded-[12px] text-[11px] font-bold flex items-center gap-1 ${
+                            isRead
+                              ? 'bg-[#EAF6FD] text-[#0369A1]'
+                              : 'bg-white text-[#1B1A1D] shadow-sm'
+                          }`}
+                        >
+                          {isRead ? 'Read ✓' : 'Mark Read'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            haptic(14);
+                            onMarkReadUnderstood?.(a, true);
+                          }}
+                          className={`tap px-3 h-9 rounded-[12px] text-[11px] font-bold flex items-center gap-1 ${
+                            isUnderstood
+                              ? 'bg-[#15803D] text-white'
+                              : 'bg-[#1B1A1D] text-white'
+                          }`}
+                        >
+                          {isUnderstood ? 'Understood ✓' : 'Understood'}
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          haptic(12);
+                          onOpenSubmitFor(a.id);
+                        }}
+                        className={`tap px-4 h-10 rounded-[14px] text-xs font-semibold flex items-center gap-1 ${
+                          sub && sub.status !== 'retry'
+                            ? 'bg-white text-[#1B1A1D] shadow-sm'
+                            : 'bg-[#1B1A1D] text-white'
+                        }`}
+                      >
+                        {sub?.status === 'retry' ? 'Retry' : sub ? 'Open' : 'Submit'}
+                        <ChevronRight className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                   </div>
                 </article>
               );
@@ -573,39 +650,19 @@ export function StudentHome({
         </div>
       )}
 
-      {/* Lightbox */}
-      {previewUrl && (
-        <div className="fixed inset-0 z-[80] bg-black/90 camera-keep-dark flex flex-col p-4">
-          <div className="flex items-center justify-between mb-3">
-            <span className="text-sm font-semibold text-white truncate pr-2">{previewUrl.title}</span>
-            <button
-              type="button"
-              onClick={() => setPreviewUrl(null)}
-              className="tap w-9 h-9 rounded-full bg-white/15 flex items-center justify-center text-white shrink-0"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-          <div className="flex-1 rounded-2xl overflow-hidden flex items-center justify-center">
-            {previewUrl.type === 'image' ? (
-              <MediaImg src={previewUrl.url} alt={previewUrl.title} className="max-w-full max-h-full object-contain" />
-            ) : (
-              <div className="text-center p-6 space-y-3 bg-white rounded-3xl text-[#1B1A1D]">
-                <FileText className="w-12 h-12 text-[#D97757] mx-auto" />
-                <div className="text-sm font-bold">PDF Ready</div>
-                <a
-                  href={previewUrl.url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-[#1B1A1D] text-sm font-semibold text-white"
-                >
-                  <ExternalLink className="w-4 h-4" />
-                  Open PDF
-                </a>
-              </div>
-            )}
-          </div>
-        </div>
+      {/* Fullscreen Assignment & PDF Viewer */}
+      {viewingAssignment && (
+        <AssignmentViewerModal
+          assignment={viewingAssignment}
+          mode="student"
+          darkMode={darkMode}
+          trainerName={users.find((u) => u.id === viewingAssignment.createdBy)?.name || 'Trainer'}
+          batches={batch ? [batch] : []}
+          studentSubmission={submissions.find((s) => s.assignmentId === viewingAssignment.id && s.studentId === user.id)}
+          onMarkReadUnderstood={(asg, understood) => onMarkReadUnderstood?.(asg, understood)}
+          onOpenSubmitFor={onOpenSubmitFor}
+          onClose={() => setViewingAssignment(null)}
+        />
       )}
     </div>
   );

@@ -6,7 +6,7 @@ export interface NotificationPendingAction {
   hasAction: boolean;
   category?: NotificationCategory;
   threadId?: string;
-  target?: 'chat' | 'home' | 'live' | 'alerts' | 'feedback' | '';
+  target?: 'chat' | 'home' | 'live' | 'alerts' | 'feedback' | 'checkin' | 'checkout' | '';
 }
 
 interface NlsNotifyPluginInterface {
@@ -17,6 +17,9 @@ interface NlsNotifyPluginInterface {
     role: string;
     batchId: string;
     batchName: string;
+    lastCheckInDate?: string;
+    lastCheckOutDate?: string;
+    holidayDates?: string[];
     msgIds: string[];
     assignIds: string[];
     noticeIds: string[];
@@ -86,6 +89,9 @@ export async function syncNativeNotificationConfig(opts: {
   role: string;
   batchId: string;
   batchName: string;
+  lastCheckInDate?: string;
+  lastCheckOutDate?: string;
+  holidayDates?: string[];
   msgIds: string[];
   assignIds: string[];
   noticeIds: string[];

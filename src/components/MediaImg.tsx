@@ -10,7 +10,7 @@ export function MediaImg({
   src?: string;
   alt?: string;
   className?: string;
-  onClick?: () => void;
+  onClick?: (e: React.MouseEvent<HTMLImageElement>) => void;
 }) {
   const [resolved, setResolved] = useState<string | undefined>(
     src && !src.startsWith('idb:') ? src : undefined

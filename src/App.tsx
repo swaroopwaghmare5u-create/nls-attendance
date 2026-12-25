@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Bell, Send, Camera, WifiOff, CheckCircle2, RefreshCw, Sparkles, Moon, Sun, X } from 'lucide-react';
 import {
   AppDatabase,
+  Assignment,
   AttendanceRecord,
   DailyFeedback,
   DuolingoLog,
@@ -355,12 +356,24 @@ export function App() {
     if (!seenNoticeIdsRef.current) {
       seenNoticeIdsRef.current = new Set(db.notices.map((n) => n.id));
     }
+    const today = todayISO();
+    const myTodayAtt = db.attendance.find((a) => a.studentId === currentUser.id && a.date === today);
+    const lastCheckInDate =
+      myTodayAtt && (myTodayAtt.status === 'present' || myTodayAtt.status === 'late') ? today : '';
+    const lastCheckOutDate = myTodayAtt?.timeOut ? today : '';
+    const holidayDates = (db.holidays || [])
+      .filter((h) => h.batchIds.includes('all') || h.batchIds.includes(currentUser.batchId))
+      .map((h) => h.date);
+
     syncNativeNotificationConfig({
       driveUrl,
       userId: currentUser.id,
       role: currentUser.role,
       batchId: currentUser.batchId || '',
       batchName: currentBatch?.name || '',
+      lastCheckInDate,
+      lastCheckOutDate,
+      holidayDates,
       msgIds: db.messages.map((m) => m.id),
       assignIds: db.assignments.map((a) => a.id),
       noticeIds: db.notices.map((n) => n.id),
@@ -372,9 +385,11 @@ export function App() {
     db.messages.length,
     db.assignments.length,
     db.notices.length,
+    db.attendance,
+    db.holidays,
   ]);
 
-  // Handle tapping an Android notification (cold launch or resuming from background)
+  // Handle tapping an Android notification or alarm full-screen alert
   const applyNotificationAction = useCallback(async () => {
     if (!currentUser) return;
     const action = await consumePendingNotificationAction();
@@ -382,6 +397,16 @@ export function App() {
     if (action.threadId) {
       setChatThreadId(action.threadId);
       setChatOpen(true);
+    } else if (action.target === 'checkin' && currentUser.role === 'student') {
+      setTab('home');
+      setCameraMode('checkin');
+      setCameraForAssignmentId(undefined);
+      setCameraOpen(true);
+    } else if (action.target === 'checkout' && currentUser.role === 'student') {
+      setTab('home');
+      setCameraMode('checkout');
+      setCameraForAssignmentId(undefined);
+      setCameraOpen(true);
     } else if (action.target === 'live' && currentUser.role === 'admin') {
       setAdminRequestedSection({ section: 'live', nonce: Date.now() });
     } else if (action.target === 'feedback' && currentUser.role === 'student') {
@@ -1013,6 +1038,30 @@ export function App() {
     });
   };
 
+  const handleMarkReadUnderstood = (assignment: Assignment, understood: boolean) => {
+    if (!currentUser) return;
+    const nowIso = new Date().toISOString();
+    updateDb((prev) => {
+      const idx = prev.submissions.findIndex((s) => s.assignmentId === assignment.id && s.studentId === currentUser.id);
+      const existing = idx >= 0 ? prev.submissions[idx] : undefined;
+      const nextSub: Submission = {
+        id: existing?.id || uid('s'),
+        assignmentId: assignment.id,
+        studentId: currentUser.id,
+        textAnswer: understood ? 'Marked as Read & Fully Understood' : existing?.understood ? 'Marked as Read & Fully Understood' : 'Marked as Read',
+        status: 'checked',
+        understood: understood || Boolean(existing?.understood),
+        readCompletedAt: existing?.readCompletedAt || nowIso,
+        submittedAt: nowIso,
+      };
+      const next = [...prev.submissions];
+      if (idx >= 0) next[idx] = nextSub;
+      else next.unshift(nextSub);
+      return { ...prev, submissions: next };
+    });
+    toast(understood ? 'Marked Fully Understood ✓' : 'Marked as Read ✓');
+  };
+
   const handleMarkLeave = (rec: AttendanceRecord, reason: string) => {
     if (!currentUser) return;
     updateDb((prev) => {
@@ -1408,6 +1457,7 @@ export function App() {
             db={db}
             driveStatus={driveStatus}
             driveUrl={driveUrl}
+            darkMode={darkMode}
             requestedSection={adminRequestedSection}
             onUpdateDb={updateDb}
             onDeleteAssignment={handleDeleteAssignment}
@@ -1439,12 +1489,14 @@ export function App() {
                 duolingoLogs={db.duolingoLogs}
                 holidays={db.holidays || []}
                 scheduledEvents={db.scheduledEvents || []}
+                darkMode={darkMode}
                 onOpenCameraCheckIn={() => openCamera('checkin')}
                 onOpenCameraCheckOut={() => openCamera('checkout')}
                 onOpenSubmitFor={(asgId) => {
                   setSubmitAssignmentId(asgId);
                   setTab('submit');
                 }}
+                onMarkReadUnderstood={handleMarkReadUnderstood}
                 onOpenFeedback={() => setFeedbackOpen(true)}
                 onGoAttendance={() => setTab('attendance')}
                 onGoCourse={(sub) => {

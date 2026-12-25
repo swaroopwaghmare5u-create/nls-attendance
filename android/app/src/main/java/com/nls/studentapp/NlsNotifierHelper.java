@@ -1,12 +1,16 @@
 package com.nls.studentapp;
 
 import android.app.AlarmManager;
+import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.media.AudioAttributes;
+import android.media.RingtoneManager;
+import android.net.Uri;
 import android.os.Build;
 import android.os.SystemClock;
 import androidx.core.app.NotificationCompat;
@@ -14,8 +18,10 @@ import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.text.SimpleDateFormat;
 import java.util.Calendar;
 import java.util.HashSet;
+import java.util.Locale;
 import java.util.Set;
 import java.util.TimeZone;
 import org.json.JSONArray;
@@ -33,6 +39,7 @@ public class NlsNotifierHelper {
     public static final String CH_NOTICE = "nls_notices";
     public static final String CH_ATTENDANCE = "nls_attendance";
     public static final String CH_REMINDER = "nls_reminders";
+    public static final String CH_ALARM = "nls_alarm";
 
     public static final String ACTION_BG_SYNC = "com.nls.studentapp.ACTION_BG_SYNC";
     public static final String ACTION_REMINDER = "com.nls.studentapp.ACTION_REMINDER";
@@ -52,6 +59,85 @@ public class NlsNotifierHelper {
         createChannel(nm, CH_NOTICE, "Events & Notices", "Announcements and institute events", NotificationManager.IMPORTANCE_DEFAULT);
         createChannel(nm, CH_ATTENDANCE, "Attendance Alerts", "Late check-ins and early leave alerts", NotificationManager.IMPORTANCE_HIGH);
         createChannel(nm, CH_REMINDER, "Daily Reminders", "Check-in and daily feedback reminders", NotificationManager.IMPORTANCE_DEFAULT);
+        createAlarmChannel(nm);
+    }
+
+    private static Uri getAlarmSoundUri() {
+        Uri uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
+        if (uri == null) uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
+        if (uri == null) uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
+        return uri;
+    }
+
+    private static void createAlarmChannel(NotificationManager nm) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
+        NotificationChannel ch = new NotificationChannel(CH_ALARM, "Check-In / Check-Out Alarms", NotificationManager.IMPORTANCE_HIGH);
+        ch.setDescription("Urgent alarm sound reminders when check-in or check-out is missed");
+        ch.enableVibration(true);
+        ch.setVibrationPattern(new long[] { 0, 600, 250, 600, 250, 600 });
+        ch.setShowBadge(true);
+        ch.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+        AudioAttributes attrs = new AudioAttributes.Builder()
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .setUsage(AudioAttributes.USAGE_ALARM)
+            .build();
+        ch.setSound(getAlarmSoundUri(), attrs);
+        ch.enableLights(true);
+        nm.createNotificationChannel(ch);
+    }
+
+    public static String todayIstIso() {
+        SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
+        sdf.setTimeZone(TimeZone.getTimeZone("Asia/Kolkata"));
+        return sdf.format(Calendar.getInstance(TimeZone.getTimeZone("Asia/Kolkata")).getTime());
+    }
+
+    public static void showAlarmNotification(
+        Context ctx,
+        String title,
+        String body,
+        String target,
+        int notifId
+    ) {
+        ensureChannels(ctx);
+        NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null) return;
+
+        Intent intent = new Intent(ctx, MainActivity.class);
+        intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        intent.putExtra(EXTRA_CATEGORY, "attendance");
+        intent.putExtra(EXTRA_TARGET, target == null ? "checkin" : target);
+
+        int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            piFlags |= PendingIntent.FLAG_IMMUTABLE;
+        }
+        PendingIntent pending = PendingIntent.getActivity(ctx, notifId, intent, piFlags);
+        Uri alarmUri = getAlarmSoundUri();
+        String actionLabel = "checkout".equals(target) ? "Check-Out Now" : "Check-In Now";
+
+        NotificationCompat.Builder b = new NotificationCompat.Builder(ctx, CH_ALARM)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setSubText("Attendance Alarm")
+            .setStyle(new NotificationCompat.BigTextStyle().bigText(body))
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setSound(alarmUri)
+            .setVibrate(new long[] { 0, 600, 250, 600, 250, 600 })
+            .setAutoCancel(true)
+            .setOngoing(false)
+            .setContentIntent(pending)
+            .setFullScreenIntent(pending, true)
+            .addAction(R.mipmap.ic_launcher, actionLabel, pending);
+
+        try {
+            nm.notify(notifId, b.build());
+        } catch (SecurityException ignored) {
+            // POST_NOTIFICATIONS not granted yet on Android 13+
+        }
     }
 
     private static void createChannel(NotificationManager nm, String id, String name, String desc, int importance) {
@@ -168,16 +254,24 @@ public class NlsNotifierHelper {
         if (am == null) return;
 
         boolean isBatch2 = batchName != null && (batchName.toLowerCase().contains("batch 2") || batchName.trim().endsWith("2"));
+        // Check-In Alarm (exact batch start time: Batch 1 = 10:15 AM, Batch 2 = 2:30 PM)
         int checkInHour = isBatch2 ? 14 : 10;
-        int checkInMin = isBatch2 ? 20 : 5;
+        int checkInMin = isBatch2 ? 30 : 15;
+        // Post-Lecture Check-Out Alarm (right after lecture ends: Batch 1 = 12:55 PM, Batch 2 = 4:35 PM)
+        int checkOutHour = isBatch2 ? 16 : 12;
+        int checkOutMin = isBatch2 ? 35 : 55;
+        // Gentle Daily Feedback Reminder (before leaving)
         int feedbackHour = isBatch2 ? 16 : 12;
         int feedbackMin = isBatch2 ? 20 : 40;
 
-        scheduleOneDaily(am, ctx, 4201, "checkin", checkInHour, checkInMin);
-        scheduleOneDaily(am, ctx, 4202, "feedback", feedbackHour, feedbackMin);
+        scheduleOneExactDaily(am, ctx, 4201, "alarm_checkin", checkInHour, checkInMin);
+        scheduleOneExactDaily(am, ctx, 4202, "feedback", feedbackHour, feedbackMin);
+        scheduleOneExactDaily(am, ctx, 4203, "alarm_checkout", checkOutHour, checkOutMin);
+        // Final 5:30 PM Check-Out Alarm for ALL batches if still not checked out
+        scheduleOneExactDaily(am, ctx, 4204, "alarm_checkout_final", 17, 30);
     }
 
-    private static void scheduleOneDaily(AlarmManager am, Context ctx, int reqCode, String type, int hour, int min) {
+    private static void scheduleOneExactDaily(AlarmManager am, Context ctx, int reqCode, String type, int hour, int min) {
         Intent i = new Intent(ctx, NlsBackgroundSyncReceiver.class);
         i.setAction(ACTION_REMINDER);
         i.putExtra(EXTRA_REMINDER_TYPE, type);
@@ -189,10 +283,31 @@ public class NlsNotifierHelper {
         cal.set(Calendar.HOUR_OF_DAY, hour);
         cal.set(Calendar.MINUTE, min);
         cal.set(Calendar.SECOND, 0);
-        if (cal.getTimeInMillis() <= System.currentTimeMillis()) {
+        cal.set(Calendar.MILLISECOND, 0);
+        if (cal.getTimeInMillis() <= System.currentTimeMillis() + 5000L) {
             cal.add(Calendar.DAY_OF_YEAR, 1);
         }
-        am.setInexactRepeating(AlarmManager.RTC_WAKEUP, cal.getTimeInMillis(), AlarmManager.INTERVAL_DAY, pi);
+
+        long triggerAt = cal.getTimeInMillis();
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                if (am.canScheduleExactAlarms()) {
+                    am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi);
+                } else {
+                    am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi);
+                }
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi);
+            } else {
+                am.setExact(AlarmManager.RTC_WAKEUP, triggerAt, pi);
+            }
+        } catch (SecurityException ignored) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi);
+            } else {
+                am.set(AlarmManager.RTC_WAKEUP, triggerAt, pi);
+            }
+        }
     }
 
     public static void runBackgroundPoll(Context ctx) {

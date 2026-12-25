@@ -26,6 +26,7 @@ export interface User {
 }
 
 export type AssignmentType = 'link' | 'pdf' | 'image' | 'text';
+export type AssignmentCompletionMode = 'submit' | 'read_understand';
 
 export interface Assignment {
   id: string;
@@ -33,6 +34,7 @@ export interface Assignment {
   title: string;
   description: string;
   type: AssignmentType;
+  completionMode?: AssignmentCompletionMode;
   fileUrl?: string;
   dueDate: string;
   createdBy: string;
@@ -64,6 +66,8 @@ export interface Submission {
   skillId?: string;
   trainerNote?: string;
   trainerVoiceUrl?: string;
+  understood?: boolean;
+  readCompletedAt?: string;
   submittedAt: string;
 }
 

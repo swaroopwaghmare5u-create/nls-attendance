@@ -72,6 +72,20 @@ public class NlsNotifyPlugin extends Plugin {
         ed.putString("role", call.getString("role", ""));
         ed.putString("batchId", call.getString("batchId", ""));
         ed.putString("batchName", call.getString("batchName", ""));
+        ed.putString("lastCheckInDate", call.getString("lastCheckInDate", ""));
+        ed.putString("lastCheckOutDate", call.getString("lastCheckOutDate", ""));
+
+        Set<String> holSet = new HashSet<>();
+        JSArray holArr = call.getArray("holidayDates");
+        if (holArr != null) {
+            for (int i = 0; i < holArr.length(); i++) {
+                try {
+                    String s = holArr.getString(i);
+                    if (s != null && !s.isEmpty()) holSet.add(s);
+                } catch (Exception ignored) {}
+            }
+        }
+        ed.putStringSet("holidayDates", holSet);
 
         // Merge currently known IDs so we only notify on genuinely new events
         putIdSet(ed, "seenMsgIds", prefs.getStringSet("seenMsgIds", new HashSet<>()), call.getArray("msgIds"));
