@@ -4,7 +4,7 @@ export function NLSWordmark({ className = 'h-7 w-auto', darkMode = false }: { cl
   return (
     <span className={`inline-flex items-center gap-2 select-none ${className}`}>
       <img
-        src="/icon-192.png?v=2"
+        src="./icon-192.png?v=2"
         alt=""
         className="w-7 h-7 rounded-lg shadow-[0_2px_8px_rgba(27,26,29,0.14)]"
       />

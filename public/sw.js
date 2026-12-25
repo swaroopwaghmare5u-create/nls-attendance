@@ -1,4 +1,4 @@
-const CACHE_NAME = 'nls-shell-v15';
+const CACHE_NAME = 'nls-shell-v16';
 const SHELL_ASSETS = ['./manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', (event) => {

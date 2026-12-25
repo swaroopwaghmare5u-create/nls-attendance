@@ -118,7 +118,7 @@ export async function showCategorizedNotification(opts: {
     try {
       const n = new Notification(opts.title, {
         body: opts.body,
-        icon: '/icon-192.png',
+        icon: './icon-192.png',
         tag: opts.id ? `nls_${opts.id}` : `nls_${opts.category}`,
       });
       setTimeout(() => n.close(), 6000);

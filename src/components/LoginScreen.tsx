@@ -155,7 +155,7 @@ export function LoginScreen({
 
       <div className="my-5 nls-slide-up">
         <div className="flex items-center gap-3 mb-4">
-          <img src="/icon-192.png" alt="NLS Attendance" className="w-13 h-13 rounded-2xl border border-[#1F1F26]" />
+          <img src="./icon-192.png?v=2" alt="NLS Attendance" className="w-13 h-13 rounded-2xl border border-[#1F1F26]" />
           <div>
             <h1 className="text-lg font-bold tracking-tight">Navjeevan Lokvikas Sanstha</h1>
             <p className="text-xs text-[#8E8E98]">NLS Attendance</p>

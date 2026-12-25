@@ -8,6 +8,7 @@ import {
   GpsMeta,
   Message,
   NotebookNote,
+  RemoteAppConfig,
   SkillRecord,
   Submission,
   TabId,
@@ -60,6 +61,8 @@ import { AiBuddyModal } from './components/AiBuddyModal';
 import { NotebookModal } from './components/NotebookModal';
 import { CvModal } from './components/CvModal';
 import { AdminDashboard } from './components/AdminDashboard';
+
+const CURRENT_APP_VERSION = '1.1';
 
 export function App() {
   const [db, setDb] = useState<AppDatabase>(() => loadDatabase());
@@ -207,6 +210,7 @@ export function App() {
           if (next.notices !== prev.notices) pushChanged('notices', prev.notices, next.notices);
           if (next.duolingoLogs !== prev.duolingoLogs) pushChanged('duolingoLogs', prev.duolingoLogs, next.duolingoLogs);
           if (next.notebookNotes !== prev.notebookNotes) pushChanged('notebookNotes', prev.notebookNotes, next.notebookNotes);
+          if (next.remoteConfig !== prev.remoteConfig) pushChanged('remoteConfig', prev.remoteConfig || [], next.remoteConfig || []);
           if (next.syllabusProgress !== prev.syllabusProgress) {
             batchUpsertToGoogleDrive(driveUrl, { syllabusProgress: next.syllabusProgress }).catch(() => {});
           }
@@ -253,6 +257,11 @@ export function App() {
                 }
                 return Array.from(map.values());
               };
+              const remoteCfgArr: RemoteAppConfig[] = Array.isArray(remote.remoteConfig)
+                ? remote.remoteConfig
+                : prev.remoteConfig || [];
+              const globalCfg = remoteCfgArr.find((c) => c.id === 'global');
+
               const merged: AppDatabase = {
                 ...prev,
                 batches: mergeById(prev.batches, remote.batches),
@@ -267,6 +276,18 @@ export function App() {
                 syllabusProgress: mergeSyllabusProgress(prev.syllabusProgress, remote.syllabusProgress),
                 duolingoLogs: mergeById(prev.duolingoLogs, remote.duolingoLogs),
                 notebookNotes: mergeById(prev.notebookNotes || [], remote.notebookNotes),
+                remoteConfig: remoteCfgArr,
+                settings: globalCfg
+                  ? {
+                      ...prev.settings,
+                      geminiApiKey: globalCfg.geminiApiKeys || prev.settings.geminiApiKey,
+                      googleFormUrl: globalCfg.googleFormUrl || prev.settings.googleFormUrl,
+                      googleSheetJsonUrl: globalCfg.googleSheetJsonUrl || prev.settings.googleSheetJsonUrl,
+                      announcementBanner: globalCfg.announcementBanner ?? prev.settings.announcementBanner,
+                      latestAppVersion: globalCfg.latestAppVersion ?? prev.settings.latestAppVersion,
+                      updateUrl: globalCfg.updateUrl ?? prev.settings.updateUrl,
+                    }
+                  : prev.settings,
               };
               saveDatabase(merged);
               notifyFnRef.current?.(prev, merged);
@@ -1286,6 +1307,32 @@ export function App() {
           Offline Mode — saved locally until internet returns.
         </div>
       )}
+
+      {db.settings.announcementBanner?.trim() && (
+        <div className="mx-4 mt-2 px-3.5 py-2.5 rounded-2xl bg-[#1A1228] border border-[#8B5CF6]/40 text-[#E9D5FF] text-[11.5px] font-medium leading-snug">
+          {db.settings.announcementBanner}
+        </div>
+      )}
+
+      {!isAdmin &&
+        db.settings.latestAppVersion &&
+        db.settings.latestAppVersion.trim() !== '' &&
+        db.settings.latestAppVersion.trim() !== CURRENT_APP_VERSION &&
+        db.settings.updateUrl?.trim() && (
+          <div className="mx-4 mt-2 px-3.5 py-2.5 rounded-2xl bg-[#12202E] border border-[#38BDF8]/45 flex items-center justify-between gap-2 text-[11.5px] text-[#BAE6FD]">
+            <span>
+              New update <strong>v{db.settings.latestAppVersion}</strong> available
+            </span>
+            <a
+              href={db.settings.updateUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="shrink-0 px-3 py-1 rounded-full bg-[#38BDF8] text-[#05101A] font-bold text-[10.5px]"
+            >
+              Update
+            </a>
+          </div>
+        )}
 
       {globalToast && (
         <div className="fixed bottom-24 left-1/2 -translate-x-1/2 z-50 pointer-events-none px-4 py-2 rounded-full bg-[#0E1E19] border border-[#10B981]/50 text-xs font-semibold text-[#6EE7B7] flex items-center gap-1.5 shadow-xl whitespace-nowrap">

@@ -27,6 +27,7 @@ import {
   AttendanceRecord,
   Batch,
   Notice,
+  RemoteAppConfig,
   StreamType,
   Submission,
   SubmissionStatus,
@@ -123,6 +124,9 @@ export function AdminDashboard({
   const [gFormUrl, setGFormUrl] = useState(db.settings.googleFormUrl);
   const [gSheetUrl, setGSheetUrl] = useState(db.settings.googleSheetJsonUrl);
   const [geminiKey, setGeminiKey] = useState(db.settings.geminiApiKey || '');
+  const [announcementBanner, setAnnouncementBanner] = useState(db.settings.announcementBanner || '');
+  const [latestAppVersion, setLatestAppVersion] = useState(db.settings.latestAppVersion || '');
+  const [updateUrl, setUpdateUrl] = useState(db.settings.updateUrl || '');
   const [gdInput, setGdInput] = useState(driveUrl);
   const [gdBusy, setGdBusy] = useState(false);
   const [syncing, setSyncing] = useState(false);
@@ -299,16 +303,33 @@ export function AdminDashboard({
 
   const saveSyncSettings = (e: React.FormEvent) => {
     e.preventDefault();
+    const globalCfg: RemoteAppConfig = {
+      id: 'global',
+      geminiApiKeys: geminiKey.trim(),
+      googleFormUrl: gFormUrl.trim(),
+      googleSheetJsonUrl: gSheetUrl.trim(),
+      announcementBanner: announcementBanner.trim(),
+      latestAppVersion: latestAppVersion.trim(),
+      updateUrl: updateUrl.trim(),
+      updatedAt: new Date().toISOString(),
+    };
     onUpdateDb((prev) => ({
       ...prev,
+      remoteConfig: [
+        ...(prev.remoteConfig || []).filter((c) => c.id !== 'global'),
+        globalCfg,
+      ],
       settings: {
         ...prev.settings,
         googleFormUrl: gFormUrl.trim(),
         googleSheetJsonUrl: gSheetUrl.trim(),
         geminiApiKey: geminiKey.trim(),
+        announcementBanner: announcementBanner.trim(),
+        latestAppVersion: latestAppVersion.trim(),
+        updateUrl: updateUrl.trim(),
       },
     }));
-    flash('Sync & AI settings saved!');
+    flash('Saved & pushed to all student phones!');
   };
 
   const applyScannedAttendance = (records: AttendanceRecord[], summary: string) => {
@@ -891,8 +912,42 @@ export function AdminDashboard({
                 className="w-full h-11 px-3 rounded-xl bg-[#121216] border border-[#1F1F26] text-xs text-[#F5F5F7] focus:outline-none focus:border-[#8B5CF6]"
               />
             </div>
+            <div>
+              <label className="block text-[11px] text-[#8E8E98] mb-1">
+                Live Announcement Banner (shows instantly on all phones — no reinstall)
+              </label>
+              <input
+                type="text"
+                value={announcementBanner}
+                onChange={(e) => setAnnouncementBanner(e.target.value)}
+                placeholder="Optional: e.g. Holiday tomorrow — batch starts Monday 10:15 AM"
+                className="w-full h-11 px-3 rounded-xl bg-[#121216] border border-[#1F1F26] text-xs text-[#F5F5F7] focus:outline-none focus:border-[#8B5CF6]"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="block text-[11px] text-[#8E8E98] mb-1">Latest App Version</label>
+                <input
+                  type="text"
+                  value={latestAppVersion}
+                  onChange={(e) => setLatestAppVersion(e.target.value)}
+                  placeholder="e.g. 1.2"
+                  className="w-full h-10 px-3 rounded-xl bg-[#121216] border border-[#1F1F26] text-xs text-[#F5F5F7] focus:outline-none focus:border-[#8B5CF6]"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-[#8E8E98] mb-1">Update Download Link</label>
+                <input
+                  type="url"
+                  value={updateUrl}
+                  onChange={(e) => setUpdateUrl(e.target.value)}
+                  placeholder="https://..."
+                  className="w-full h-10 px-3 rounded-xl bg-[#121216] border border-[#1F1F26] text-xs text-[#F5F5F7] focus:outline-none focus:border-[#8B5CF6]"
+                />
+              </div>
+            </div>
             <button type="submit" className="tap w-full h-11 rounded-xl nls-grad-bg text-white text-xs font-bold">
-              Save Sync Configuration
+              Save &amp; Push Live to All Phones
             </button>
             <button
               type="button"

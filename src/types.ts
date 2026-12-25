@@ -262,10 +262,24 @@ export interface FirebaseClientConfig {
   appId: string;
 }
 
+export interface RemoteAppConfig {
+  id: string; // always 'global'
+  geminiApiKeys?: string;
+  googleFormUrl?: string;
+  googleSheetJsonUrl?: string;
+  announcementBanner?: string;
+  latestAppVersion?: string;
+  updateUrl?: string;
+  updatedAt: string;
+}
+
 export interface AppSettings {
   googleFormUrl: string;
   googleSheetJsonUrl: string;
   geminiApiKey?: string;
+  announcementBanner?: string;
+  latestAppVersion?: string;
+  updateUrl?: string;
   firebaseConfig?: FirebaseClientConfig;
   lastSyncAt?: string;
   lastSyncStatus?: string;
@@ -290,5 +304,6 @@ export interface AppDatabase {
   paperPattern: PaperPatternSection[];
   duolingoLogs: DuolingoLog[];
   notebookNotes: NotebookNote[];
+  remoteConfig?: RemoteAppConfig[];
   settings: AppSettings;
 }
