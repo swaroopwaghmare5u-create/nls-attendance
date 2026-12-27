@@ -1,5 +1,6 @@
 import { AttendanceStatus, User } from '../types';
 import { todayISO } from './utils';
+import { fetchWithTimeout, logEvent } from './runtime';
 
 export interface ScannedAttendanceRow {
   rawName: string;
@@ -69,7 +70,7 @@ async function callGeminiWithFailover(
     const idx = (activeKeyIdx + attempt) % keys.length;
     const key = keys[idx];
     try {
-      const res = await fetch(
+      const res = await fetchWithTimeout(
         `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(key)}`,
         {
           method: 'POST',
@@ -78,7 +79,8 @@ async function callGeminiWithFailover(
             contents: [{ parts }],
             generationConfig: { temperature },
           }),
-        }
+        },
+        18000
       );
 
       if (res.ok) {
@@ -97,6 +99,7 @@ async function callGeminiWithFailover(
       }
     } catch (err: any) {
       lastError = err?.message || 'Network error';
+      logEvent('WARN', 'ai', 'Key attempt failed', { idx });
     }
   }
   throw new Error(lastError);

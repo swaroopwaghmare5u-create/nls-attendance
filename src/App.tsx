@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Bell, Send, Camera, WifiOff, CheckCircle2, RefreshCw, Sparkles, Moon, Sun, X } from 'lucide-react';
 import {
   AppDatabase,
@@ -26,6 +26,7 @@ import {
 import {
   batchUpsertToGoogleDrive,
   deleteFromGoogleDrive,
+  flushOfflineSyncQueue,
   getGoogleDriveUrl,
   pullFromGoogleDrive,
   pullMessagesFromGoogleDrive,
@@ -34,6 +35,8 @@ import {
   uploadFileToGoogleDrive,
   upsertToGoogleDrive,
 } from './lib/gdriveSync';
+import { createBackupSnapshot } from './lib/runtime';
+import { canDeleteAssignment } from './lib/security';
 import { haptic, nowISTFormatted, todayISO, uid } from './lib/utils';
 import { syncEnglishSkillFromNotes } from './lib/notebookSkills';
 import {
@@ -49,19 +52,23 @@ import { NLSWordmark } from './components/NLSLogo';
 import { LoginScreen } from './components/LoginScreen';
 import { BottomDock } from './components/BottomDock';
 import { StudentHome } from './components/StudentHome';
-import { CourseHub } from './components/CourseHub';
-import { SubmitHub } from './components/SubmitHub';
-import { AttendanceView } from './components/AttendanceView';
-import { SkillsModal } from './components/SkillsView';
-import { ProfileAndCV } from './components/ProfileAndCV';
-import { CameraMode, GpsCameraOverlay } from './components/GpsCameraOverlay';
-import { ChatDrawer } from './components/ChatDrawer';
-import { FeedbackModal } from './components/FeedbackModal';
-import { DuolingoModal } from './components/DuolingoModal';
-import { AiBuddyModal } from './components/AiBuddyModal';
-import { NotebookModal } from './components/NotebookModal';
-import { CvModal } from './components/CvModal';
-import { AdminDashboard } from './components/AdminDashboard';
+import { ViewSkeleton } from './components/ErrorBoundary';
+import type { CameraMode } from './components/GpsCameraOverlay';
+
+// Lazy-load secondary screens & modals to shrink initial JS boot payload
+const CourseHub = lazy(() => import('./components/CourseHub').then((m) => ({ default: m.CourseHub })));
+const SubmitHub = lazy(() => import('./components/SubmitHub').then((m) => ({ default: m.SubmitHub })));
+const AttendanceView = lazy(() => import('./components/AttendanceView').then((m) => ({ default: m.AttendanceView })));
+const SkillsModal = lazy(() => import('./components/SkillsView').then((m) => ({ default: m.SkillsModal })));
+const ProfileAndCV = lazy(() => import('./components/ProfileAndCV').then((m) => ({ default: m.ProfileAndCV })));
+const GpsCameraOverlay = lazy(() => import('./components/GpsCameraOverlay').then((m) => ({ default: m.GpsCameraOverlay })));
+const ChatDrawer = lazy(() => import('./components/ChatDrawer').then((m) => ({ default: m.ChatDrawer })));
+const FeedbackModal = lazy(() => import('./components/FeedbackModal').then((m) => ({ default: m.FeedbackModal })));
+const DuolingoModal = lazy(() => import('./components/DuolingoModal').then((m) => ({ default: m.DuolingoModal })));
+const AiBuddyModal = lazy(() => import('./components/AiBuddyModal').then((m) => ({ default: m.AiBuddyModal })));
+const NotebookModal = lazy(() => import('./components/NotebookModal').then((m) => ({ default: m.NotebookModal })));
+const CvModal = lazy(() => import('./components/CvModal').then((m) => ({ default: m.CvModal })));
+const AdminDashboard = lazy(() => import('./components/AdminDashboard').then((m) => ({ default: m.AdminDashboard })));
 
 const CURRENT_APP_VERSION = '1.1';
 
@@ -232,7 +239,8 @@ export function App() {
       setRefreshing(true);
       try {
         if (driveUrl && navigator.onLine) {
-          const remote = await pullFromGoogleDrive(driveUrl);
+          await flushOfflineSyncQueue(driveUrl).catch(() => {});
+          const remote = await pullFromGoogleDrive(driveUrl, { bypassCache: showToast });
           if (remote) {
             setDb((prev) => {
               const mergeById = <T extends { id?: string }>(localArr: T[], remoteArr?: T[]): T[] => {
@@ -655,7 +663,10 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    const onOnline = () => setOnline(true);
+    const onOnline = () => {
+      setOnline(true);
+      if (driveUrl) flushOfflineSyncQueue(driveUrl).catch(() => {});
+    };
     const onOffline = () => setOnline(false);
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
@@ -663,6 +674,20 @@ export function App() {
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
     };
+  }, [driveUrl]);
+
+  // Automated daily local backup snapshot (enables instant rollback if anything breaks)
+  useEffect(() => {
+    const today = todayISO();
+    const key = 'nls_last_auto_backup_day';
+    try {
+      if (localStorage.getItem(key) !== today) {
+        createBackupSnapshot(dbRef.current, `Auto ${today}`);
+        localStorage.setItem(key, today);
+      }
+    } catch {
+      // ignore
+    }
   }, []);
 
   const runSync = useCallback(async (): Promise<number> => {
@@ -1186,13 +1211,14 @@ export function App() {
 
   const handleDeleteAssignment = useCallback(
     (assignmentId: string) => {
+      if (!canDeleteAssignment(currentUser)) return;
       updateDb((prev) => ({
         ...prev,
         assignments: prev.assignments.filter((a) => a.id !== assignmentId),
       }));
       if (driveUrl) deleteFromGoogleDrive(driveUrl, 'assignments', assignmentId).catch(() => {});
     },
-    [updateDb, driveUrl]
+    [currentUser, updateDb, driveUrl]
   );
 
   const handleDeleteHoliday = useCallback(
@@ -1451,6 +1477,7 @@ export function App() {
           transition: pullY === 0 ? 'transform 0.2s ease' : 'none',
         }}
       >
+        <Suspense fallback={<ViewSkeleton />}>
         {isAdmin ? (
           <AdminDashboard
             admin={currentUser}
@@ -1572,11 +1599,13 @@ export function App() {
             )}
           </>
         )}
+        </Suspense>
       </main>
 
       {!isAdmin && <BottomDock activeTab={tab} darkMode={darkMode} onSelect={(t) => setTab(t)} pendingCount={pendingAssignCount} />}
 
-      {!isAdmin && (
+      <Suspense fallback={null}>
+      {!isAdmin && cameraOpen && (
         <GpsCameraOverlay
           open={cameraOpen}
           mode={cameraMode}
@@ -1591,78 +1620,93 @@ export function App() {
         />
       )}
 
-      <ChatDrawer
-        open={chatOpen}
-        currentUser={currentUser}
-        users={db.users}
-        batches={db.batches}
-        messages={db.messages}
-        driveUrl={driveUrl}
-        initialThreadId={chatThreadId}
-        backSignal={{ count: chatBackCount, handledRef: chatBackHandledRef }}
-        onClose={() => setChatOpen(false)}
-        onSendMessage={handleSendMessage}
-        onUpdateMessage={handleUpdateMessage}
-        onDeleteMessage={handleDeleteMessage}
-        onMarkThreadRead={handleMarkThreadRead}
-      />
+      {chatOpen && (
+        <ChatDrawer
+          open={chatOpen}
+          currentUser={currentUser}
+          users={db.users}
+          batches={db.batches}
+          messages={db.messages}
+          driveUrl={driveUrl}
+          initialThreadId={chatThreadId}
+          backSignal={{ count: chatBackCount, handledRef: chatBackHandledRef }}
+          onClose={() => setChatOpen(false)}
+          onSendMessage={handleSendMessage}
+          onUpdateMessage={handleUpdateMessage}
+          onDeleteMessage={handleDeleteMessage}
+          onMarkThreadRead={handleMarkThreadRead}
+        />
+      )}
 
       {!isAdmin && (
         <>
-          <FeedbackModal
-            open={feedbackOpen}
-            user={currentUser}
-            batch={currentBatch}
-            settings={db.settings}
-            feedback={db.dailyFeedback}
-            onClose={() => setFeedbackOpen(false)}
-            onSaveLocalFeedback={handleSaveFeedback}
-            onSyncNow={runSync}
-          />
-          <DuolingoModal
-            open={duolingoOpen}
-            user={currentUser}
-            logs={db.duolingoLogs}
-            onClose={() => setDuolingoOpen(false)}
-            onSaveLog={handleSaveDuolingoLog}
-          />
-          <AiBuddyModal
-            open={aiBuddyOpen}
-            geminiApiKey={db.settings.geminiApiKey}
-            onClose={() => setAiBuddyOpen(false)}
-          />
-          <NotebookModal
-            open={notebookOpen}
-            studentId={currentUser.id}
-            notes={db.notebookNotes || []}
-            darkMode={darkMode}
-            geminiApiKey={db.settings.geminiApiKey}
-            onSaveNote={handleSaveNotebookNote}
-            onClose={() => setNotebookOpen(false)}
-          />
-          <SkillsModal
-            open={skillsOpen}
-            user={currentUser}
-            batch={currentBatch}
-            skills={db.skills}
-            notebookNotes={db.notebookNotes || []}
-            darkMode={darkMode}
-            onClose={() => setSkillsOpen(false)}
-          />
-          <CvModal
-            open={cvOpen}
-            student={currentUser}
-            batch={currentBatch}
-            trainerName={trainerForStudent.name}
-            instituteName={db.settings.instituteName}
-            attendance={db.attendance}
-            skills={db.skills}
-            assignments={db.assignments}
-            submissions={db.submissions}
-            onClose={() => setCvOpen(false)}
-          />
+          {feedbackOpen && (
+            <FeedbackModal
+              open={feedbackOpen}
+              user={currentUser}
+              batch={currentBatch}
+              settings={db.settings}
+              feedback={db.dailyFeedback}
+              onClose={() => setFeedbackOpen(false)}
+              onSaveLocalFeedback={handleSaveFeedback}
+              onSyncNow={runSync}
+            />
+          )}
+          {duolingoOpen && (
+            <DuolingoModal
+              open={duolingoOpen}
+              user={currentUser}
+              logs={db.duolingoLogs}
+              onClose={() => setDuolingoOpen(false)}
+              onSaveLog={handleSaveDuolingoLog}
+            />
+          )}
+          {aiBuddyOpen && (
+            <AiBuddyModal
+              open={aiBuddyOpen}
+              geminiApiKey={db.settings.geminiApiKey}
+              onClose={() => setAiBuddyOpen(false)}
+            />
+          )}
+          {notebookOpen && (
+            <NotebookModal
+              open={notebookOpen}
+              studentId={currentUser.id}
+              notes={db.notebookNotes || []}
+              darkMode={darkMode}
+              geminiApiKey={db.settings.geminiApiKey}
+              onSaveNote={handleSaveNotebookNote}
+              onClose={() => setNotebookOpen(false)}
+            />
+          )}
+          {skillsOpen && (
+            <SkillsModal
+              open={skillsOpen}
+              user={currentUser}
+              batch={currentBatch}
+              skills={db.skills}
+              notebookNotes={db.notebookNotes || []}
+              darkMode={darkMode}
+              onClose={() => setSkillsOpen(false)}
+            />
+          )}
+          {cvOpen && (
+            <CvModal
+              open={cvOpen}
+              student={currentUser}
+              batch={currentBatch}
+              trainerName={trainerForStudent.name}
+              instituteName={db.settings.instituteName}
+              attendance={db.attendance}
+              skills={db.skills}
+              assignments={db.assignments}
+              submissions={db.submissions}
+              onClose={() => setCvOpen(false)}
+            />
+          )}
         </>
       )}
+      </Suspense>
 
       {alertsOpen && (
         <div className="fixed inset-0 z-50 bg-black/85 flex items-end sm:items-center justify-center p-3 nls-fade-in">

@@ -451,5 +451,19 @@ body {
   }
 }
 
+@keyframes nlsShimmer {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+.nls-skeleton {
+  background: linear-gradient(90deg, #ececef 25%, #f7f7f9 50%, #ececef 75%);
+  background-size: 200% 100%;
+  animation: nlsShimmer 1.25s ease-in-out infinite;
+}
+.nls-dark-shell .nls-skeleton {
+  background: linear-gradient(90deg, #111116 25%, #1d1d26 50%, #111116 75%);
+  background-size: 200% 100%;
+}
+
 .safe-bottom { padding-bottom: max(12px, env(safe-area-inset-bottom)); }
 .safe-top { padding-top: max(8px, env(safe-area-inset-top)); }

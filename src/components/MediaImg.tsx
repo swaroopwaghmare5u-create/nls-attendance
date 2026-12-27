@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { getMediaBlob } from '../lib/db';
+import { safeUrl } from '../lib/security';
 
 export function MediaImg({
   src,
@@ -12,28 +13,44 @@ export function MediaImg({
   className?: string;
   onClick?: (e: React.MouseEvent<HTMLImageElement>) => void;
 }) {
+  const safeSrc = safeUrl(src);
   const [resolved, setResolved] = useState<string | undefined>(
-    src && !src.startsWith('idb:') ? src : undefined
+    safeSrc && !safeSrc.startsWith('idb:') ? safeSrc : undefined
   );
+  const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
     let active = true;
-    if (!src) {
+    setLoaded(false);
+    if (!safeSrc) {
       setResolved(undefined);
       return;
     }
-    if (!src.startsWith('idb:')) {
-      setResolved(src);
+    if (!safeSrc.startsWith('idb:')) {
+      setResolved(safeSrc);
       return;
     }
-    getMediaBlob(src).then((url) => {
-      if (active) setResolved(url);
+    getMediaBlob(safeSrc).then((url) => {
+      if (active) setResolved(safeUrl(url));
     });
     return () => {
       active = false;
     };
-  }, [src]);
+  }, [safeSrc]);
 
-  if (!resolved) return null;
-  return <img src={resolved} alt={alt} className={className} onClick={onClick} loading="lazy" />;
+  if (!safeSrc) return null;
+  if (!resolved) {
+    return <div className={`nls-skeleton ${className}`} aria-hidden="true" />;
+  }
+  return (
+    <img
+      src={resolved}
+      alt={alt}
+      className={`${className} ${loaded ? 'opacity-100' : 'opacity-85 nls-skeleton'} transition-opacity duration-200`}
+      onClick={onClick}
+      onLoad={() => setLoaded(true)}
+      loading="lazy"
+      decoding="async"
+    />
+  );
 }

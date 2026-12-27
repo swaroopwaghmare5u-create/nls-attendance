@@ -19,6 +19,8 @@ export interface User {
   rollNo: string;
   phone: string;
   pin: string;
+  pinHash?: string;
+  pinSalt?: string;
   batchId: string;
   area?: string;
   startDate: string;

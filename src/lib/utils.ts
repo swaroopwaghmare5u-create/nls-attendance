@@ -141,14 +141,41 @@ export function initials(name: string): string {
     .join('');
 }
 
+let webpSupportedCache: boolean | null = null;
+function getOptimalImageMime(): 'image/webp' | 'image/jpeg' {
+  if (webpSupportedCache !== null) return webpSupportedCache ? 'image/webp' : 'image/jpeg';
+  try {
+    const c = document.createElement('canvas');
+    c.width = 2;
+    c.height = 2;
+    webpSupportedCache = c.toDataURL('image/webp', 0.8).startsWith('data:image/webp');
+  } catch {
+    webpSupportedCache = false;
+  }
+  return webpSupportedCache ? 'image/webp' : 'image/jpeg';
+}
+
+function encodeCanvasOptimal(canvas: HTMLCanvasElement, startQuality = 0.78, targetKB = 160): { dataUrl: string; sizeKB: number } {
+  const mime = getOptimalImageMime();
+  let quality = startQuality;
+  let dataUrl = canvas.toDataURL(mime, quality);
+  let sizeKB = Math.round((dataUrl.length * 0.75) / 1024);
+  while (sizeKB > targetKB && quality > 0.36) {
+    quality -= 0.08;
+    dataUrl = canvas.toDataURL(mime, quality);
+    sizeKB = Math.round((dataUrl.length * 0.75) / 1024);
+  }
+  return { dataUrl, sizeKB };
+}
+
 /**
  * Compress any image File/Blob/DataURL client-side via Canvas.
- * Max dimension 1080px, JPEG quality tuned to stay under ~200 KB for budget Android / slow 4G.
+ * Uses WebP (with automatic JPEG fallback) and caps at 1080px / ~160 KB for fast 4G loads.
  */
 export async function compressImage(
   source: File | Blob | string,
   maxDim = 1080,
-  targetKB = 190
+  targetKB = 160
 ): Promise<{ dataUrl: string; sizeKB: number; width: number; height: number }> {
   let srcUrl = '';
   let revoke = false;
@@ -188,16 +215,7 @@ export async function compressImage(
     ctx.fillRect(0, 0, width, height);
     ctx.drawImage(img, 0, 0, width, height);
 
-    let quality = 0.78;
-    let dataUrl = canvas.toDataURL('image/jpeg', quality);
-    let sizeKB = Math.round((dataUrl.length * 0.75) / 1024);
-
-    while (sizeKB > targetKB && quality > 0.36) {
-      quality -= 0.1;
-      dataUrl = canvas.toDataURL('image/jpeg', quality);
-      sizeKB = Math.round((dataUrl.length * 0.75) / 1024);
-    }
-
+    const { dataUrl, sizeKB } = encodeCanvasOptimal(canvas, 0.78, targetKB);
     return { dataUrl, sizeKB, width, height };
   } finally {
     if (revoke) URL.revokeObjectURL(srcUrl);
@@ -452,16 +470,8 @@ export async function stampGpsWatermark(
     maxTextW
   );
 
-  // Compress under 190 KB
-  let quality = 0.8;
-  let dataUrl = canvas.toDataURL('image/jpeg', quality);
-  let sizeKB = Math.round((dataUrl.length * 0.75) / 1024);
-  while (sizeKB > 190 && quality > 0.38) {
-    quality -= 0.08;
-    dataUrl = canvas.toDataURL('image/jpeg', quality);
-    sizeKB = Math.round((dataUrl.length * 0.75) / 1024);
-  }
-  return { dataUrl, sizeKB };
+  // Compress to WebP (with JPEG fallback) under 165 KB
+  return encodeCanvasOptimal(canvas, 0.8, 165);
 }
 
 export function buildWhatsappShareUrl(text: string): string {

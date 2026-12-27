@@ -32,9 +32,20 @@ import {
 import { getMediaBlob } from '../lib/db';
 import { extractFirstUrl, formatBytes, uploadFileToGoogleDrive } from '../lib/gdriveSync';
 import { dmThreadId, matchesThreadId } from '../lib/notifications';
+import { safeUrl, sanitizeText } from '../lib/security';
 import { MediaImg } from './MediaImg';
 
 const QUICK_REACTIONS = ['❤️', '👍', '✅', '🔥'];
+const MSG_PAGE_SIZE = 50;
+
+function useDebouncedValue<T>(value: T, delayMs = 180): T {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() => {
+    const t = window.setTimeout(() => setDebounced(value), delayMs);
+    return () => window.clearTimeout(t);
+  }, [value, delayMs]);
+  return debounced;
+}
 
 export function ChatDrawer({
   open,
@@ -68,6 +79,8 @@ export function ChatDrawer({
   const [activeThreadId, setActiveThreadId] = useState<string | null>(initialThreadId || null);
   const [text, setText] = useState('');
   const [query, setQuery] = useState('');
+  const debouncedQuery = useDebouncedValue(query, 180);
+  const [visibleLimit, setVisibleLimit] = useState(MSG_PAGE_SIZE);
   const [replyTo, setReplyTo] = useState<Message | null>(null);
   const [showLinkBox, setShowLinkBox] = useState(false);
   const [linkUrl, setLinkUrl] = useState('');
@@ -115,6 +128,10 @@ export function ChatDrawer({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [backSignal?.count]);
+
+  useEffect(() => {
+    setVisibleLimit(MSG_PAGE_SIZE);
+  }, [activeThreadId]);
 
   useEffect(() => {
     if (open && activeThreadId) {
@@ -224,9 +241,9 @@ export function ChatDrawer({
       }
     }
 
-    const q = query.trim().toLowerCase();
+    const q = debouncedQuery.trim().toLowerCase();
     return q ? items.filter((t) => t.title.toLowerCase().includes(q) || t.subtitle.toLowerCase().includes(q)) : items;
-  }, [currentUser, users, batches, messages, query]);
+  }, [currentUser, users, batches, messages, debouncedQuery]);
 
   const activeThread = threads.find((t) => matchesThreadId(t.id, activeThreadId || ''));
   const threadMsgs = useMemo(() => {
@@ -234,16 +251,24 @@ export function ChatDrawer({
     const list = messages
       .filter((m) => matchesThreadId(m.threadId, activeThread.id))
       .sort((a, b) => a.timestamp.localeCompare(b.timestamp));
-    const q = query.trim().toLowerCase();
+    const q = debouncedQuery.trim().toLowerCase();
     return q ? list.filter((m) => m.text?.toLowerCase().includes(q) || m.fileName?.toLowerCase().includes(q)) : list;
-  }, [activeThread, messages, query]);
+  }, [activeThread, messages, debouncedQuery]);
+
+  const displayedMsgs = useMemo(() => {
+    if (debouncedQuery.trim()) return threadMsgs;
+    if (threadMsgs.length <= visibleLimit) return threadMsgs;
+    return threadMsgs.slice(threadMsgs.length - visibleLimit);
+  }, [threadMsgs, visibleLimit, debouncedQuery]);
+  const hiddenMsgCount = threadMsgs.length - displayedMsgs.length;
 
   if (!open) return null;
 
   const sendText = () => {
     if (!activeThread || !text.trim()) return;
-    const raw = text.trim();
-    const detectedUrl = extractFirstUrl(raw);
+    const raw = sanitizeText(text, 2000);
+    if (!raw) return;
+    const detectedUrl = safeUrl(extractFirstUrl(raw));
     onSendMessage({
       id: uid('m'),
       threadId: activeThread.id,
@@ -251,7 +276,7 @@ export function ChatDrawer({
       receiverId: activeThread.receiverId,
       batchId: activeThread.batchId,
       text: raw,
-      linkUrl: detectedUrl,
+      linkUrl: detectedUrl || undefined,
       replyToId: replyTo?.id,
       replyText: replyTo?.text?.slice(0, 80) || replyTo?.fileName,
       deliveryStatus: driveUrl ? 'sending' : 'sent',
@@ -268,14 +293,19 @@ export function ChatDrawer({
     if (!activeThread || !linkUrl.trim()) return;
     let url = linkUrl.trim();
     if (!/^https?:\/\//i.test(url)) url = `https://${url}`;
+    const cleanUrl = safeUrl(url);
+    if (!cleanUrl) {
+      setError('Please enter a valid http/https link.');
+      return;
+    }
     onSendMessage({
       id: uid('m'),
       threadId: activeThread.id,
       senderId: currentUser.id,
       receiverId: activeThread.receiverId,
       batchId: activeThread.batchId,
-      text: linkTitle.trim() || url,
-      linkUrl: url,
+      text: sanitizeText(linkTitle, 160) || cleanUrl,
+      linkUrl: cleanUrl,
       replyToId: replyTo?.id,
       replyText: replyTo?.text?.slice(0, 80),
       deliveryStatus: driveUrl ? 'sending' : 'sent',
@@ -586,40 +616,53 @@ export function ChatDrawer({
         <>
           {/* Messages List */}
           <div className="flex-1 overflow-y-auto px-3.5 py-3 space-y-2.5">
-            {threadMsgs.length === 0 ? (
+            {displayedMsgs.length === 0 ? (
               <div className="text-center text-xs text-[#8E8E98] py-12 space-y-1">
                 <div className="font-semibold text-[#F5F5F7]">No messages yet</div>
                 <p>Share text, compressed photos, PDFs, links, or voice notes instantaneously.</p>
               </div>
             ) : (
-              threadMsgs.map((m, idx) => {
-                const curDateKey = isoDateKeyIST(m.timestamp);
-                const prevDateKey = idx > 0 ? isoDateKeyIST(threadMsgs[idx - 1].timestamp) : null;
-                const showDateDivider = idx === 0 || curDateKey !== prevDateKey;
-                return (
-                  <React.Fragment key={m.id}>
-                    {showDateDivider && (
-                      <div className="flex justify-center py-1.5">
-                        <span className="px-3 py-1 rounded-full bg-[#121216] border border-[#1F1F26] text-[10.5px] font-semibold text-[#A1A1AA] shadow-sm">
-                          {formatChatDateDivider(m.timestamp)}
-                        </span>
-                      </div>
-                    )}
-                    <MessageBubble
-                      msg={m}
-                      mine={m.senderId === currentUser.id}
-                      senderName={users.find((u) => u.id === m.senderId)?.name || 'NLS'}
-                      showSender={activeThread.isBatch}
-                      showReactBar={reactTargetId === m.id}
-                      onToggleReactBar={() => setReactTargetId(reactTargetId === m.id ? null : m.id)}
-                      onReact={(e) => toggleReaction(m, e)}
-                      onReply={() => setReplyTo(m)}
-                      onDelete={() => onDeleteMessage(m.id)}
-                      onOpenImage={(url) => setLightboxImg(url)}
-                    />
-                  </React.Fragment>
-                );
-              })
+              <>
+                {hiddenMsgCount > 0 && (
+                  <div className="flex justify-center pb-1">
+                    <button
+                      type="button"
+                      onClick={() => setVisibleLimit((n) => n + MSG_PAGE_SIZE)}
+                      className="tap px-3 py-1 rounded-full bg-[#121216] border border-[#242430] text-[10.5px] font-semibold text-[#38BDF8]"
+                    >
+                      Load earlier messages ({hiddenMsgCount})
+                    </button>
+                  </div>
+                )}
+                {displayedMsgs.map((m, idx) => {
+                  const curDateKey = isoDateKeyIST(m.timestamp);
+                  const prevDateKey = idx > 0 ? isoDateKeyIST(displayedMsgs[idx - 1].timestamp) : null;
+                  const showDateDivider = idx === 0 || curDateKey !== prevDateKey;
+                  return (
+                    <React.Fragment key={m.id}>
+                      {showDateDivider && (
+                        <div className="flex justify-center py-1.5">
+                          <span className="px-3 py-1 rounded-full bg-[#121216] border border-[#1F1F26] text-[10.5px] font-semibold text-[#A1A1AA] shadow-sm">
+                            {formatChatDateDivider(m.timestamp)}
+                          </span>
+                        </div>
+                      )}
+                      <MessageBubble
+                        msg={m}
+                        mine={m.senderId === currentUser.id}
+                        senderName={users.find((u) => u.id === m.senderId)?.name || 'NLS'}
+                        showSender={activeThread.isBatch}
+                        showReactBar={reactTargetId === m.id}
+                        onToggleReactBar={() => setReactTargetId(reactTargetId === m.id ? null : m.id)}
+                        onReact={(e) => toggleReaction(m, e)}
+                        onReply={() => setReplyTo(m)}
+                        onDelete={() => onDeleteMessage(m.id)}
+                        onOpenImage={(url) => setLightboxImg(url)}
+                      />
+                    </React.Fragment>
+                  );
+                })}
+              </>
             )}
             <div ref={endRef} />
           </div>

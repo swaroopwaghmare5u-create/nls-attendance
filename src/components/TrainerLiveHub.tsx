@@ -80,27 +80,66 @@ export function TrainerLiveHub({
     );
   }, []);
 
-  // Build rich per-student live summary for Today
+  // Pre-index collections once (eliminates O(N×M) N+1 scans across students)
   const studentCards = useMemo(() => {
+    const todayAttByStudent = new Map<string, AttendanceRecord>();
+    for (const a of db.attendance) {
+      if (a.date === today) todayAttByStudent.set(a.studentId, a);
+    }
+
+    const doneTopicsByStudent = new Map<string, number>();
+    for (const p of db.syllabusProgress) {
+      if (p.completed) {
+        doneTopicsByStudent.set(p.studentId, (doneTopicsByStudent.get(p.studentId) || 0) + 1);
+      }
+    }
+
+    const duoByStudent = new Map<string, typeof db.duolingoLogs>();
+    for (const l of db.duolingoLogs) {
+      const arr = duoByStudent.get(l.studentId);
+      if (arr) arr.push(l);
+      else duoByStudent.set(l.studentId, [l]);
+    }
+    for (const arr of duoByStudent.values()) {
+      arr.sort((a, b) => b.date.localeCompare(a.date));
+    }
+
+    const subsByStudent = new Map<string, typeof db.submissions>();
+    for (const s of db.submissions) {
+      const arr = subsByStudent.get(s.studentId);
+      if (arr) arr.push(s);
+      else subsByStudent.set(s.studentId, [s]);
+    }
+
+    const todayFbByStudent = new Map<string, (typeof db.dailyFeedback)[number]>();
+    for (const f of db.dailyFeedback) {
+      if (f.date === today) todayFbByStudent.set(f.studentId, f);
+    }
+
+    const notesByStudent = new Map<string, NonNullable<typeof db.notebookNotes>>();
+    for (const n of db.notebookNotes || []) {
+      const arr = notesByStudent.get(n.studentId);
+      if (arr) arr.push(n);
+      else notesByStudent.set(n.studentId, [n]);
+    }
+
+    const topicCountByStream = new Map<string, number>();
+    for (const m of db.syllabus) {
+      topicCountByStream.set(m.stream, (topicCountByStream.get(m.stream) || 0) + m.subModules.length);
+    }
+
     return students.map((st) => {
-      const att = db.attendance.find((a) => a.studentId === st.id && a.date === today);
+      const att = todayAttByStudent.get(st.id);
       const isPresent = att?.status === 'present' || att?.status === 'late';
       const isLate = att?.status === 'late';
       const isEarly = Boolean(att?.earlyLeave);
 
-      // Course / Syllabus progress
       const stream = batchStreamMap.get(st.batchId) === 'Logistics' ? 'Logistics' : 'ITES';
-      const mods = db.syllabus.filter((m) => m.stream === stream);
-      const totalTopics = mods.reduce((sum, m) => sum + m.subModules.length, 0);
-      const doneTopics = db.syllabusProgress.filter(
-        (p) => p.studentId === st.id && p.completed
-      ).length;
+      const totalTopics = topicCountByStream.get(stream) || 0;
+      const doneTopics = doneTopicsByStudent.get(st.id) || 0;
       const coursePct = totalTopics ? Math.round((doneTopics / totalTopics) * 100) : 0;
 
-      // Duolingo progress
-      const duoLogs = db.duolingoLogs
-        .filter((l) => l.studentId === st.id)
-        .sort((a, b) => b.date.localeCompare(a.date));
+      const duoLogs = duoByStudent.get(st.id) || [];
       const duoToday = duoLogs.find((l) => l.date === today);
       const duoStreak = duoLogs[0]?.streakDays || 0;
       const duoWeekMins = weekMonSat.reduce(
@@ -108,22 +147,16 @@ export function TrainerLiveHub({
         0
       );
 
-      // Assignments progress
       const assigned = db.assignments.filter(
         (a) => a.batchIds.includes(st.batchId) || a.batchIds.includes('all')
       );
-      const mySubs = db.submissions.filter((s) => s.studentId === st.id);
+      const mySubs = subsByStudent.get(st.id) || [];
       const submittedIds = new Set(mySubs.filter((s) => s.status !== 'retry').map((s) => s.assignmentId));
       const pendingTasks = assigned.filter((a) => !submittedIds.has(a.id));
       const checkedCount = mySubs.filter((s) => s.status === 'checked').length;
 
-      // Daily feedback
-      const fbToday = db.dailyFeedback.find((f) => f.studentId === st.id && f.date === today);
-
-      // Voice Notebook stats
-      const nbStats = computeNotebookStats(
-        (db.notebookNotes || []).filter((n) => n.studentId === st.id)
-      );
+      const fbToday = todayFbByStudent.get(st.id);
+      const nbStats = computeNotebookStats(notesByStudent.get(st.id) || []);
 
       return {
         student: st,

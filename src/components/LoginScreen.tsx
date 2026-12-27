@@ -4,6 +4,16 @@ import { Batch, User } from '../types';
 import { NLSWordmark } from './NLSLogo';
 import { defaultSkillsForStream } from '../lib/seed';
 import { haptic, todayISO, uid } from '../lib/utils';
+import {
+  checkLoginRateLimit,
+  clearLoginFailures,
+  generateSalt,
+  hashPin,
+  recordLoginFailure,
+  sanitizePhone,
+  sanitizeText,
+  verifyPin,
+} from '../lib/security';
 
 export function LoginScreen({
   batches,
@@ -43,49 +53,67 @@ export function LoginScreen({
 
   const [error, setError] = useState('');
 
-  const handleLogin = (e: React.FormEvent) => {
+  const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     haptic(14);
     setError('');
-    const idClean = identifier.trim().toLowerCase();
+    const rl = checkLoginRateLimit();
+    if (!rl.allowed) {
+      setError(`Too many wrong PIN attempts. Please wait ${rl.waitSec}s and try again.`);
+      return;
+    }
+    const idClean = sanitizeText(identifier, 64).toLowerCase();
+    const cleanPin = pin.trim();
 
-    if (!idClean || pin.trim().length !== 4) {
+    if (!idClean || cleanPin.length !== 4) {
       setError('Enter your Mobile / Roll No. and your 4-digit PIN.');
       return;
     }
 
     if (role === 'student') {
-      const user = users.find(
+      const candidate = users.find(
         (u) =>
           u.role === 'student' &&
           u.batchId === batchId &&
-          (u.phone.toLowerCase() === idClean || u.rollNo.toLowerCase() === idClean) &&
-          u.pin === pin.trim()
+          (u.phone.toLowerCase() === idClean || u.rollNo.toLowerCase() === idClean)
       );
-      if (!user) {
-        setError('Account not found. Check Batch, Mobile / Roll No., and PIN — or tap "Create New Account" below.');
+      if (!candidate || !(await verifyPin(cleanPin, candidate))) {
+        const fail = recordLoginFailure();
+        setError(
+          fail.locked
+            ? `Too many failed attempts. Locked for ${fail.waitSec}s.`
+            : `Account or PIN did not match (${fail.remainingAttempts} tries left).`
+        );
         return;
       }
-      onLogin(user);
+      clearLoginFailures();
+      onLogin(candidate);
     } else {
-      const admin = users.find(
+      const candidate = users.find(
         (u) =>
           u.role === 'admin' &&
-          (u.phone.toLowerCase() === idClean || u.rollNo.toLowerCase() === idClean) &&
-          u.pin === pin.trim()
+          (u.phone.toLowerCase() === idClean || u.rollNo.toLowerCase() === idClean)
       );
-      if (!admin) {
-        setError('Trainer mobile / ID or PIN did not match. Tap "Create New Account" to register.');
+      if (!candidate || !(await verifyPin(cleanPin, candidate))) {
+        const fail = recordLoginFailure();
+        setError(
+          fail.locked
+            ? `Too many failed attempts. Locked for ${fail.waitSec}s.`
+            : `Trainer mobile / ID or PIN did not match (${fail.remainingAttempts} tries left).`
+        );
         return;
       }
-      onLogin(admin);
+      clearLoginFailures();
+      onLogin(candidate);
     }
   };
 
-  const handleSignup = (e: React.FormEvent) => {
+  const handleSignup = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
-    if (!fullName.trim() || !phone.trim()) {
+    const cleanName = sanitizeText(fullName, 80);
+    const cleanPhone = sanitizePhone(phone);
+    if (!cleanName || !cleanPhone) {
       setError('Please enter your Full Name and Mobile Number.');
       return;
     }
@@ -98,7 +126,7 @@ export function LoginScreen({
       return;
     }
     const exists = users.find(
-      (u) => u.phone === phone.trim() && u.role === role
+      (u) => u.phone === cleanPhone && u.role === role
     );
     if (exists) {
       setError('An account with this mobile number already exists. Please Login instead.');
@@ -108,20 +136,24 @@ export function LoginScreen({
     const startDate = todayISO();
     const userId = uid(role === 'admin' ? 'trn' : 'stu');
     const selectedBatch = batches.find((b) => b.id === batchId) || batches[0];
+    const salt = generateSalt();
+    const pinHash = await hashPin(newPin, salt);
 
     const user: User = {
       id: userId,
       role,
-      name: fullName.trim(),
+      name: cleanName,
       rollNo:
-        rollNo.trim() ||
+        sanitizeText(rollNo, 32) ||
         (role === 'admin'
           ? `TRN-${String(users.filter((u) => u.role === 'admin').length + 1).padStart(2, '0')}`
-          : `NLS-${selectedBatch?.stream === 'Logistics' ? 'LOG' : 'ITES'}-${phone.trim().slice(-4)}`),
-      phone: phone.trim(),
+          : `NLS-${selectedBatch?.stream === 'Logistics' ? 'LOG' : 'ITES'}-${cleanPhone.slice(-4)}`),
+      phone: cleanPhone,
       pin: newPin,
+      pinHash,
+      pinSalt: salt,
       batchId: role === 'admin' ? 'all' : selectedBatch?.id || 'b_ites_1',
-      area: area.trim() || undefined,
+      area: sanitizeText(area, 80) || undefined,
       startDate,
     };
 

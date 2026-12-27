@@ -4,7 +4,7 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "test": "node --experimental-strip-types --test tests/app.test.mjs",
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview"
@@ -20,7 +20,6 @@
     "@capacitor/android": "^9.2.0",
     "@capacitor/app": "^9.0.2",
     "@capacitor/core": "^9.2.0",
-    "firebase": "^13.5.1",
     "jspdf": "^4.2.1",
     "lucide-react": "^1.94.0",
     "react": "^19.3.1",

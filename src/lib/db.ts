@@ -1,6 +1,7 @@
 import { AppDatabase, DailyFeedback, NotebookNote, User } from '../types';
 import { createSeedDatabase } from './seed';
 import { todayISO, uid } from './utils';
+import { logEvent } from './runtime';
 
 const DB_KEY = 'nls_app_prod_v1';
 const LEGACY_NOTES_KEY = 'nls_voice_notebook_v1';
@@ -121,8 +122,8 @@ export function loadDatabase(): AppDatabase {
 export function saveDatabase(db: AppDatabase): void {
   try {
     localStorage.setItem(DB_KEY, JSON.stringify(db));
-  } catch (err) {
-    console.warn('LocalStorage quota reached — consider clearing old media:', err);
+  } catch {
+    logEvent('WARN', 'storage', 'LocalStorage quota reached');
   }
 }
 

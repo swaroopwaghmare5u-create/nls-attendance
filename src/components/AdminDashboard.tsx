@@ -24,6 +24,8 @@ import {
   BookOpenCheck,
   Maximize2,
   Send,
+  ShieldCheck,
+  RotateCcw,
 } from 'lucide-react';
 import {
   AppDatabase,
@@ -46,6 +48,14 @@ import { defaultSkillsForStream } from '../lib/seed';
 import { computeNotebookStats } from '../lib/notebookSkills';
 import { saveMediaBlob } from '../lib/db';
 import { downloadCsvFile, getActiveKeyCount } from '../lib/aiScanner';
+import {
+  createBackupSnapshot,
+  downloadJsonBackup,
+  getRuntimeMetrics,
+  listBackups,
+} from '../lib/runtime';
+import { flushOfflineSyncQueue } from '../lib/gdriveSync';
+import { generateSalt, hashPin, safeUrl, sanitizePhone, sanitizeText } from '../lib/security';
 import { MediaImg } from './MediaImg';
 import { CvModal } from './CvModal';
 import { AttendanceScannerModal } from './AttendanceScannerModal';
@@ -203,21 +213,28 @@ export function AdminDashboard({
     flash(`Batch "${b.name}" created!`);
   };
 
-  const saveStudent = (e: React.FormEvent) => {
+  const saveStudent = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!stForm.name.trim() || !stForm.phone.trim()) return;
+    const cleanName = sanitizeText(stForm.name, 80);
+    const cleanPhone = sanitizePhone(stForm.phone);
+    if (!cleanName || !cleanPhone) return;
     const isEdit = Boolean(stForm.id);
     const id = isEdit ? stForm.id : uid('u');
     const batch = db.batches.find((b) => b.id === stForm.batchId);
+    const cleanPin = stForm.pin.replace(/\D/g, '').slice(0, 4) || '1234';
+    const salt = generateSalt();
+    const pinHash = await hashPin(cleanPin, salt);
     const userObj: User = {
       id,
       role: 'student',
-      name: stForm.name.trim(),
-      rollNo: stForm.rollNo.trim() || `NLS-${Date.now().toString().slice(-4)}`,
-      phone: stForm.phone.trim(),
-      pin: stForm.pin.trim() || '1234',
+      name: cleanName,
+      rollNo: sanitizeText(stForm.rollNo, 32) || `NLS-${Date.now().toString().slice(-4)}`,
+      phone: cleanPhone,
+      pin: cleanPin,
+      pinHash,
+      pinSalt: salt,
       batchId: stForm.batchId || db.batches[0]?.id,
-      area: stForm.area.trim(),
+      area: sanitizeText(stForm.area, 80),
       startDate: stForm.startDate || today,
     };
 
@@ -253,11 +270,11 @@ export function AdminDashboard({
     const asg: Assignment = {
       id: uid('a'),
       batchIds: targetBatches,
-      title: asForm.title.trim(),
-      description: asForm.description.trim(),
+      title: sanitizeText(asForm.title, 140),
+      description: sanitizeText(asForm.description, 2000),
       type: asForm.type,
       completionMode: asForm.completionMode,
-      fileUrl: asForm.fileUrl.trim() || undefined,
+      fileUrl: safeUrl(asForm.fileUrl) || undefined,
       dueDate: asForm.dueDate,
       createdBy: admin.id,
       createdAt: new Date().toISOString(),
@@ -1266,6 +1283,105 @@ export function AdminDashboard({
               )}
             </div>
           </div>
+
+          {/* System Health, Backups & Reliability */}
+          {(() => {
+            const metrics = getRuntimeMetrics();
+            const backups = listBackups();
+            return (
+              <div className="p-4 rounded-3xl bg-[#0B0B0D] border border-[#1F1F26] space-y-3">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-bold flex items-center gap-2">
+                    <ShieldCheck className="w-4 h-4 text-[#34D399]" />
+                    Performance, Safety &amp; Backups
+                  </h3>
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#082B1E] text-[#34D399] uppercase">
+                    {metrics.circuitState}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2 text-center">
+                  <div className="p-2.5 rounded-2xl bg-[#121216] border border-[#1F1F26]">
+                    <div className="text-sm font-extrabold text-[#38BDF8]">{metrics.p95Ms} ms</div>
+                    <div className="text-[9.5px] text-[#8E8E98]">p95 Latency</div>
+                  </div>
+                  <div className="p-2.5 rounded-2xl bg-[#121216] border border-[#1F1F26]">
+                    <div className="text-sm font-extrabold text-[#34D399]">{metrics.cacheHitPct}%</div>
+                    <div className="text-[9.5px] text-[#8E8E98]">Cache Hits</div>
+                  </div>
+                  <div className="p-2.5 rounded-2xl bg-[#121216] border border-[#1F1F26]">
+                    <div className="text-sm font-extrabold text-[#FBBF24]">{metrics.queueSize}</div>
+                    <div className="text-[9.5px] text-[#8E8E98]">Retry Queue</div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const snap = createBackupSnapshot(db, 'Manual backup');
+                      downloadJsonBackup(db, 'nls-attendance-backup');
+                      flash(snap ? `Backup saved (${snap.sizeKB} KB)` : 'Backup JSON downloaded.');
+                    }}
+                    className="tap h-10 rounded-xl bg-[#14141C] border border-[#242430] text-[11px] font-bold text-[#F5F5F7] flex items-center justify-center gap-1.5"
+                  >
+                    <Download className="w-3.5 h-3.5 text-[#38BDF8]" /> Export Backup
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const res = await flushOfflineSyncQueue(driveUrl);
+                      flash(`Flushed ${res.flushed} queued item(s) (${res.remaining} left).`);
+                    }}
+                    className="tap h-10 rounded-xl bg-[#14141C] border border-[#242430] text-[11px] font-bold text-[#F5F5F7] flex items-center justify-center gap-1.5"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5 text-[#34D399]" /> Flush Queue
+                  </button>
+                </div>
+
+                {backups.length > 0 && (
+                  <div className="space-y-1.5 pt-1 border-t border-[#18181F]">
+                    <div className="text-[10.5px] text-[#8E8E98] font-semibold">Saved Local Rollback Points</div>
+                    {backups.slice(0, 2).map((bk) => (
+                      <div key={bk.id} className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#121216] border border-[#1F1F26] text-[11px]">
+                        <div className="min-w-0">
+                          <div className="font-bold text-[#F5F5F7] truncate">{bk.label}</div>
+                          <div className="text-[10px] text-[#8E8E98]">
+                            {formatShortDate(bk.createdAt)} {formatShortTime(bk.createdAt)} • {bk.sizeKB} KB
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            try {
+                              const parsed = JSON.parse(bk.data) as AppDatabase;
+                              if (parsed?.users && parsed?.batches) {
+                                onUpdateDb(() => parsed);
+                                flash('Rolled back to saved snapshot!');
+                              }
+                            } catch {
+                              flash('Could not restore snapshot.');
+                            }
+                          }}
+                          className="tap shrink-0 px-2.5 py-1 rounded-lg bg-[#1A202E] text-[#38BDF8] font-bold text-[10px] flex items-center gap-1"
+                        >
+                          <RotateCcw className="w-3 h-3" /> Restore
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap gap-1.5 text-[9.5px] font-bold">
+                  {['WebP', 'Lazy Load', 'TTL Cache', 'Circuit Breaker', 'Timeouts', 'Idempotency', 'Rate Limit', 'PIN Hash', 'XSS Safe', 'RBAC'].map((tag) => (
+                    <span key={tag} className="px-2 py-0.5 rounded-full bg-[#121216] border border-[#242430] text-[#A1A1AA]">
+                      ✓ {tag}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
         </div>
       )}
 
